@@ -168,6 +168,9 @@ namespace FastbootStudio.Mobile.Core
                 if (finding.Code == FindingCode.KmiMismatch || finding.Code == FindingCode.KernelVersionMismatch)
                     // The kernel against the phone's is compared below, the same way as for an AnyKernel3 zip.
                     continue;
+                if (finding.Code == FindingCode.RecoveryTryFirst)
+                    // Its advice is to try the image with boot once first; the phone has no boot-once.
+                    continue;
                 if (finding.Level == FindingLevel.Block)
                     // Not a boot image, a vendor_boot in boot, no kernel for boot: it cannot start at all.
                     result.Add(CheckLevel.Block, CheckCode.BootCheck, values);

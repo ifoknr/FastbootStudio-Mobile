@@ -142,6 +142,14 @@ namespace FastbootStudio.Mobile.Core.Tests
         }
 
         [Fact]
+        public void A_bootable_image_for_recovery_has_no_boot_once_advice()
+        {
+            using Samples s = new Samples();
+            CheckResult r = ImageCheck.FromFile(s.File("recovery.img", Samples.BootImage(true)), "recovery", 64 << 20, Samples.Phone);
+            Assert.DoesNotContain(r.Items, i => i.Code == CheckCode.BootCheck && i.Values.Count > 0 && i.Values[0] == "RecoveryTryFirst");
+        }
+
+        [Fact]
         public void The_wrong_kind_of_image_is_refused()
         {
             using Samples s = new Samples();
