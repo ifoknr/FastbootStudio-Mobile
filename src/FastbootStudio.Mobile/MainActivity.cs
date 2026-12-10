@@ -49,7 +49,7 @@ namespace FastbootStudio.Mobile
             bridge = new Bridge(this, new Phone(this), settings, otg);
 
             web = new WebView(this);
-            web.SetBackgroundColor(Color.ParseColor(settings.Theme == "light" || (settings.Theme == "auto" && !SystemDark) ? "#FAF9FD" : "#2A2A2C"));
+            web.SetBackgroundColor(Color.ParseColor(settings.Theme == "light" || (settings.Theme == "auto" && !SystemDark) ? "#F4F5F6" : "#0A0A0B"));
             WebSettings s = web.Settings;
             s.JavaScriptEnabled = true;
             // Assets load whatever these say; the page reads no file and no content:// itself.
@@ -124,7 +124,7 @@ namespace FastbootStudio.Mobile
         {
             // The page's own background (--bg), so the bars and the page are one surface. From
             // Android 15 the bars are see-through and the window background shows behind them.
-            Color color = Color.ParseColor(dark ? "#2A2A2C" : "#FAF9FD");
+            Color color = Color.ParseColor(dark ? "#0A0A0B" : "#F4F5F6");
             Window.SetBackgroundDrawable(new Android.Graphics.Drawables.ColorDrawable(color));
             Window.SetStatusBarColor(color);
             Window.SetNavigationBarColor(color);

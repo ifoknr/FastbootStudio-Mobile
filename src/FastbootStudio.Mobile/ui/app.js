@@ -49,6 +49,13 @@ const ic = {
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
   power: '<path d="M12 3v9"/><path d="M6.3 7.5a8 8 0 1 0 11.4 0"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  check: '<path d="M5 12.5 10 17 19 7"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+  sun: '<path d="M12 4V2M12 22v-2M4 12H2M22 12h-2M5.6 5.6 4.2 4.2M19.8 19.8l-1.4-1.4M5.6 18.4l-1.4 1.4M19.8 4.2l-1.4 1.4M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/>',
+  sound: '<path d="M4 9h3l5-4v14l-5-4H4z"/><path d="M16 9a4 4 0 0 1 0 6"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
 };
 const svg = k => `<svg viewBox="0 0 24 24">${ic[k]}</svg>`;
 
@@ -78,7 +85,7 @@ const st = {
 
 // ---------------------------------------------------------------- small parts
 
-const head = (title, sub, chip, back) => `<header>${back ? `<button class="back" data-act="back">${A ? '›' : '‹'}</button>` : '<img class="ic-dark" src="icon-themed.png" alt=""><img class="ic-light" src="icon-light.png" alt="">'}
+const head = (title, sub, chip, back) => `<header>${back ? `<button class="back" data-act="back" aria-label="${t('رجوع', 'Back')}">${A ? '›' : '‹'}</button>` : '<img class="appic" src="icon.webp" alt="">'}
 <div class="t"><h1>${title}</h1><p>${sub || ''}</p></div>${chip || ''}</header>`;
 const rows = r => `<div class="rows">${r.filter(Boolean).map(([k, v, ar]) => `<div class="k">${k}</div><div class="v${ar ? ' ar' : ''}">${v}</div>`).join('')}</div>`;
 const fileCard = (icon, name, meta, side, act) => `<button class="file"${act ? ` data-act="${act}"` : ''}><div class="ico">${svg(icon)}</div><div style="flex:1;min-width:0"><div class="n">${esc(name)}</div><div class="m">${meta}</div></div>${side || ''}</button>`;
@@ -86,8 +93,57 @@ const vrow = (kind, mark, text, small, extra) => `<div class="vrow"><span class=
 const chip = (kind, text) => `<span class="chip ${kind || ''}">${text}</span>`;
 const LEVEL = { ok: ['ok', '✓'], notice: ['info', '!'], warn: ['warn', '!'], block: ['bad', '✗'] };
 const navItems = () => [['device', t('الجهاز', 'Device')], ['flash', t('التفليش', 'Flash')], ['backup', t('النسخ', 'Backups')], ['otg', 'OTG'], ['more', t('المزيد', 'More')]];
-const nav = () => `<nav>${navItems().map(([k, l]) => `<button class="${k === st.tab ? 'on' : ''}" data-act="tab" data-v="${k}"><span class="pill">${svg(k)}</span>${l}</button>`).join('')}</nav>`;
-const sheet = (color, body) => `<div class="scrim" data-act="sheetClose"></div><div class="sheet" style="border-top-color:var(--${color})"><div class="grab"></div>${body}</div>`;
+// Liquid Tabs: one mint pill under the tab that is open; fx.js moves it, leading edge first.
+const nav = () => {
+  const items = navItems(), i = Math.max(0, items.findIndex(([k]) => k === st.tab));
+  return `<nav class="ltabs" role="tablist" aria-label="${t('التبويبات', 'Tabs')}" data-n="${items.length}" data-i="${i}" style="--n:${items.length};--i:${i}"><span class="ind" aria-hidden="true"></span>${items.map(([k, l], j) => `<button role="tab" aria-selected="${j === i}" class="${j === i ? 'on' : ''}" data-act="tab" data-v="${k}">${svg(k)}<span>${l}</span></button>`).join('')}</nav>`;
+};
+const sheet = (color, body) => `<div class="scrim" data-act="sheetClose"></div><div class="sheet" role="dialog" aria-modal="true" data-k="${st.sheet ? esc(st.sheet.type + (st.sheet.name || '')) : ''}" style="border-top-color:var(--${color})"><div class="grab"></div>${body}</div>`;
+
+// ---------------------------------------------------------------- the new parts
+
+// Ghosty, in the theme's colours: load, ok, err, empty.
+const ghost = (k, size) => `<div class="ghosty" style="--g:${size || 132}px"><img class="g-dark" src="ghosty/${k}-dark.webp" alt=""><img class="g-light" src="ghosty/${k}-light.webp" alt=""></div>`;
+// Range Dial: a 270 degree meter with a knob at its end.
+const DIAL_LEN = +(2 * Math.PI * 52 * 0.75).toFixed(1);
+const dial = (key, v, label, unit) => {
+  const x = Math.max(0, Math.min(100, Math.round(v)));
+  return `<div class="dial" role="meter" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${x}" data-key="${key}" data-v="${x}" data-len="${DIAL_LEN}">
+    <svg viewBox="0 0 128 128" aria-hidden="true"><circle class="trk" cx="64" cy="64" r="52" stroke-dasharray="${DIAL_LEN} 999"/><circle class="arc" cx="64" cy="64" r="52" stroke-dasharray="${DIAL_LEN} 999" style="stroke-dashoffset:${(DIAL_LEN * (1 - x / 100)).toFixed(1)}"/><g class="knob" style="transform:rotate(${(270 * x / 100).toFixed(1)}deg)"><circle cx="116" cy="64" r="9"/></g></svg>
+    <span class="dv"><strong class="ltr"><span class="n">${x}</span><small>${unit}</small></strong><span>${label}</span></span></div>`;
+};
+// Slide to Confirm: go is the action it runs, attrs go on the track (data-v, data-notice).
+const slide = (label, done, go, attrs, off) => `<div class="slide${off ? ' off' : ''}" data-go="${go}" ${attrs || ''}><div class="sfill" aria-hidden="true"></div><span class="slbl" aria-hidden="true">${label}</span><span class="sdone" aria-hidden="true">${svg('check')}${done}</span>
+  <button type="button" class="knob" id="typedGo" role="slider" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"${off ? ' disabled' : ''}><span class="fl">${svg('arrow')}</span></button></div>`;
+// Switch: a recessed track and a raised knob; theme draws the sun and the moon.
+const sw = (on, act, key, extra, theme, warn) => `<button type="button" class="sw${on ? ' on' : ''}${warn ? ' warn' : ''}" role="switch" aria-checked="${!!on}" data-act="${act}" data-k="${key}" ${extra || ''}><span class="knob">${theme ? svg(on ? 'moon' : 'sun') : ''}</span></button>`;
+// Segmented control: a raised thumb slides under the choice.
+const segc = (key, value, opts, label) => {
+  const i = Math.max(0, opts.findIndex(o => String(o[0]) === String(value)));
+  return `<div class="segc" role="radiogroup" aria-label="${label || ''}" style="--n:${opts.length};--i:${i}"><span class="thumb" aria-hidden="true"></span>${opts.map(([v, l], j) => `<button type="button" role="radio" aria-checked="${j === i}" class="${j === i ? 'on' : ''}" data-act="set" data-k="${key}" data-v="${v}" data-j="${j}">${l}</button>`).join('')}</div>`;
+};
+// Liquid Dial: the flash time on an arc ruler, against the estimate.
+const LD = (() => {
+  const cx = 160, cy = 330, r = 280, a0 = -118, a1 = -62, P = (a, rr) => [cx + (rr || r) * Math.cos(a * Math.PI / 180), cy + (rr || r) * Math.sin(a * Math.PI / 180)];
+  const [x0, y0] = P(a0), [x1, y1] = P(a1), len = +(r * (a1 - a0) * Math.PI / 180).toFixed(1);
+  let ticks = '';
+  for (let i = 0; i <= 28; i++) { const a = a0 + (a1 - a0) * i / 28, big = i % 7 === 0, [p, q] = P(a, r - (big ? 10 : 6)), [u, v] = P(a, r + (big ? 10 : 6)); ticks += `<line x1="${p.toFixed(1)}" y1="${q.toFixed(1)}" x2="${u.toFixed(1)}" y2="${v.toFixed(1)}" class="${big ? 'big' : ''}"/>`; }
+  return { arc: `M${x0.toFixed(1)} ${y0.toFixed(1)} A${r} ${r} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`, len, ticks };
+})();
+const mmss = n => String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(Math.floor(n % 60)).padStart(2, '0');
+const liquidDial = (e, total) => `<div class="ldial" role="timer" aria-label="${t('مدة العملية', 'Time so far')}"><div class="lt"><strong class="ltr" data-ld="tm">${mmss(e)}</strong><span class="ltr">/ ${mmss(total)}</span></div>
+  <svg viewBox="0 0 320 96" aria-hidden="true" class="flip"><path class="trk" d="${LD.arc}"/><path class="band" data-ld="band" d="${LD.arc}" style="stroke-dasharray:${LD.len} 9999;stroke-dashoffset:${(LD.len * (1 - Math.min(1, e / total))).toFixed(1)}"/><g class="ticks">${LD.ticks}</g></svg>
+  <span class="note" data-ld="lbl">${e > total ? t('تاخذ وقت أطول من التقدير، عادي', 'Taking longer than the estimate; that is fine') : t(`التقدير ${L(mmss(total))}`, `About ${mmss(total)}`)}</span></div>`;
+// Capsule Fill: the progress, a mint fill with a sheen while it runs.
+const capsule = (pct, busy) => `<div class="capsule${busy ? ' busy' : ''}" role="progressbar" aria-label="${t('التقدّم', 'Progress')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><div class="ct"><div class="cf" style="--v:${pct}"><span class="sheen"></span></div></div><span class="cv ltr">${pct}%</span></div>`;
+// About how long a run takes, in seconds, for the Liquid Dial.
+function estimate(r) {
+  const m = (r.size || r.total || 0) / 1048576;
+  if (r.kind === 'image') return Math.max(15, Math.round((m / 24 + 6) * (r.backupFirst ? 2 : 1) * (r.readBack ? 1.4 : 1)));
+  if (r.kind === 'kernel') return r.backupFirst ? 75 : 40;
+  if (r.kind === 'otg') return Math.max(15, Math.round(m / 6 + 8));
+  return 60;
+}
 const spinner = text => `<div class="banner plain"><span class="spin"></span><div class="body note" style="color:var(--text)">${text}</div></div>`;
 const errBanner = code => `<div class="banner bad">${svg('warn')}<div class="body"><div class="big" style="font-size:14px">${errText(code)}</div></div></div>`;
 const backupDate = name => {
@@ -167,7 +223,11 @@ P.device = () => {
     ${tile('b', 'power', p.battery + '%', t('البطارية', 'Battery'))}${tile('m', 'device', esc(p.android || '?'), 'Android')}${tile('s', 'flash', esc((p.slot || '-').replace('_', '')), t('السلوت', 'Slot'))}
     ${tile('m', 'backup', mine.length, t('نسخ احتياطية', 'Backups'))}${tile('s', 'shield', esc(p.rootManager ? p.rootManager.split(' ')[0] : '?'), t('الروت', 'Root'))}${tile('b', 'lock', p.unlocked ? t('مفتوح', 'Open') : t('مقفل', 'Locked'), 'Bootloader')}</div>
     <div class="sect">${t('التفاصيل', 'Details')}</div>`;
-  return top + `<main>${updateBanner()}${tiles}${device}
+  // Battery and storage on Range Dials. The storage dial shows only when the phone reports it.
+  const hasStorage = typeof p.storageUsed === 'number';
+  const dials = p.battery < 0 && !hasStorage ? '' : `<div class="card"><h2>${hasStorage ? t('البطارية والمساحة', 'Battery and storage') : t('البطارية', 'Battery')}</h2><div class="dials">
+    ${p.battery >= 0 ? dial('batt', p.battery, t('البطارية', 'Battery'), '%') : ''}${hasStorage ? dial('store', p.storageUsed, t('المساحة', 'Storage'), '%') : `<div class="dialside"><span class="note">${t('أقل بطارية للتفليش', 'Lowest battery to flash')}</span><b class="ltr">${st.s.minBattery}%</b><span class="chip ${battOk ? 'ok' : 'bad'}">${battOk ? t('جاهز', 'Ready') : t('اشحن أول', 'Charge first')}</span></div>`}</div></div>`;
+  return top + `<main>${updateBanner()}${tiles}${dials}${device}
     <div class="card"><h2>${t('الكيرنل والحماية', 'Kernel and security')} ${p.avb ? chip(avbKind, 'AVB ' + esc(p.avb)) : ''}</h2>
     ${rows([[t('الكيرنل', 'Kernel'), esc(p.kernel)], p.kmi ? ['KMI', esc(p.kmi)] : null, [t('البوت لودر', 'Bootloader'), unlocked, A],
       p.selinux ? ['SELinux', esc(p.selinux)] : null, [t('الروت', 'Root'), esc(p.rootManager || t('متاح', 'Granted')), !p.rootManager && A]])}</div>
@@ -181,8 +241,16 @@ P.device = () => {
     </div>
     ${companionCard()}
     <button class="btn" data-act="refresh" ${st.refreshing ? 'disabled' : ''}>${svg('refresh')}<span>${t('تحديث', 'Refresh')}</span></button>
-  </main>` + nav();
+  </main>${quickMenu()}` + nav();
 };
+
+// Quick action: a pill that grows into a menu, its rows rising one by one.
+function quickMenu() {
+  const items = [['pickFile', 'layers', t('افتح صورة', 'Open an image')], ['bkNew', 'backup', t('نسخة احتياطية', 'Back up now')], ['flashTab', 'flash', t('فلّش صورة', 'Flash an image')], ['refresh', 'refresh', t('تحديث', 'Refresh')]];
+  return `<div class="qa${st.qa ? ' open' : ''}" style="--rows:${items.length}"><div class="qbox">
+    <div class="qrows" role="menu" id="qa-menu" aria-label="${t('إجراء سريع', 'Quick action')}">${items.map(([a, i, l], j) => `<button type="button" role="menuitem" tabindex="${st.qa ? 0 : -1}" style="--j:${j}" data-act="qaGo" data-v="${a}">${svg(i)}<span>${l}</span></button>`).join('')}</div>
+    <button type="button" class="qt" aria-haspopup="menu" aria-controls="qa-menu" aria-expanded="${!!st.qa}" data-act="qa"><span>${t('إجراء سريع', 'Quick action')}</span><span class="rot">${svg('plus')}</span></button></div></div>`;
+}
 
 // A newer version on GitHub: shown on the Device page until closed.
 function updateBanner() {
@@ -298,11 +366,12 @@ P.running = () => {
   const title = { image: t('التفليش', 'Flash'), kernel: t('تفليش كيرنل', 'Flash a kernel'), otg: t('إنقاذ OTG', 'OTG rescue'), backup: t('النسخ الاحتياطية', 'Backups') }[r.kind];
   const sub = r.state === 'running' ? (r.kind === 'backup' ? t('ياخذ نسخة', 'Backing up') : t(`يكتب ${LE(r.partition || 'boot')}`, `Writing ${esc(r.partition || 'boot')}`)) : r.state === 'done' ? t('تم', 'Done') : t('ما كمل', 'Stopped');
   const pct = r.kind === 'otg' && r.total && r.state === 'running' ? Math.floor(r.sent * 100 / r.total) : Math.round(done * 100 / total);
-  const progress = `<div class="progress${r.state === 'running' && r.kind !== 'otg' ? ' busy' : ''}" style="margin-top:10px"><div style="width:${pct}%"></div></div>`;
+  const elapsed = Math.max(0, Math.floor((Date.now() - (r.t0 || Date.now())) / 1000));
+  const meter = `<div class="runhead">${ghost('load', 120)}${liquidDial(elapsed, r.est || estimate(r))}${capsule(pct, r.state === 'running')}</div>`;
   const log = r.kind === 'kernel' && r.lines.length ? `<div class="card"><h2>${t('مخرجات AnyKernel3', 'AnyKernel3 output')}</h2><div class="log">${r.lines.map(esc).join('\n')}</div></div>` : '';
   let body;
   if (r.state === 'running') {
-    body = `<div class="card"><h2>${t('الخطوات', 'Steps')} ${chip('ok', L(`${done} / ${total}`))}</h2><div class="steps">${stepHtml}</div>${progress}</div>
+    body = `${meter}<div class="card"><h2>${t('الخطوات', 'Steps')} ${chip('ok', L(`${done} / ${total}`))}</h2><div class="steps">${stepHtml}</div></div>
       <div class="banner warn">${svg('warn')}<div class="body"><div class="big" style="font-size:14px">${r.kind === 'otg' ? t('لا تفصل الكيبل ولا تقفل التطبيق', 'Do not unplug the cable or close the app') : t('لا تطفي الجوال ولا تقفل التطبيق', 'Do not turn off the phone or close the app')}</div></div></div>${log}`;
   } else if (r.state === 'done') body = doneBody(r) + log;
   else body = failBody(r, stepHtml) + log;
@@ -311,16 +380,16 @@ P.running = () => {
 
 function doneBody(r) {
   if (r.kind === 'backup')
-    return `<div class="card"><div class="big-ok"><div class="c">✓</div><h3>${t('انحفظت النسخة', 'Backup saved')}</h3><div class="note">${t('كل صورة ومعها بصمتها في SHA256SUMS.', 'Every image with its SHA-256 in SHA256SUMS.')}</div></div>
+    return `<div class="card"><div class="big-ok">${ghost('ok', 128)}<h3>${t('انحفظت النسخة', 'Backup saved')}</h3><div class="note">${t('كل صورة ومعها بصمتها في SHA256SUMS.', 'Every image with its SHA-256 in SHA256SUMS.')}</div></div>
       ${rows([[t('المجلد', 'Folder'), esc(r.name || '')]])}</div><button class="btn primary" data-act="runClose"><span>${t('تم', 'Done')}</span></button>`;
   if (r.kind === 'otg')
-    return `<div class="card"><div class="big-ok"><div class="c">✓</div><h3>${t(`انكتب ${LE(r.partition)} على الجوال الموصول`, `${esc(r.partition)} written to the connected phone`)}</h3>
+    return `<div class="card"><div class="big-ok">${ghost('ok', 128)}<h3>${t(`انكتب ${LE(r.partition)} على الجوال الموصول`, `${esc(r.partition)} written to the connected phone`)}</h3>
       <div class="note">${t('البوت لودر رد بـ OKAY. وضع fastboot ما يسمح بقراءة القسم، فالتحقق كان من الملف قبل الإرسال.', 'The bootloader answered OKAY. Fastboot cannot read a partition back, so the file was verified before sending.')}</div></div>
       ${rows([[t('القسم', 'Partition'), esc(r.partition)], ['SHA-256', esc(short(r.sha256)) + ' ✓'], [t('الجوال', 'Phone'), esc(r.serial || '')]])}</div>
       <div class="row2"><button class="btn primary" data-act="otgReboot" data-v=""><span>${t('تشغيل الجوال', 'Start the phone')}</span></button><button class="btn" data-act="runClose"><span>${t('تفليش ثاني', 'Flash another')}</span></button></div>`;
   if (r.kind === 'kernel') {
     const changed = r.outcome && r.outcome.changed;
-    return `<div class="card"><div class="big-ok"><div class="c${changed ? '' : ' warn'}">${changed ? '✓' : '!'}</div><h3>${changed ? t('انثبّت الكيرنل', 'The kernel is installed') : t('AnyKernel3 خلص، بس القسم ما تغيّر', 'AnyKernel3 finished, but the partition did not change')}</h3>
+    return `<div class="card"><div class="big-ok">${changed ? ghost('ok', 128) : '<div class="c warn">!</div>'}<h3>${changed ? t('انثبّت الكيرنل', 'The kernel is installed') : t('AnyKernel3 خلص، بس القسم ما تغيّر', 'AnyKernel3 finished, but the partition did not change')}</h3>
       <div class="note">${changed ? t('القسم تغيّر بعد التثبيت. شغّل الجوال من جديد عشان يشتغل الكيرنل.', 'The partition changed. Restart the phone to run the new kernel.') : t('شوف مخرجات AnyKernel3 تحت: ممكن رفض الملف.', 'See the AnyKernel3 output below: it may have refused the zip.')}</div></div>
       ${r.backup ? rows([[t('النسخة القديمة', 'Previous copy'), esc('Backups/…' + r.backup.slice(-16))]]) : ''}</div>
       <button class="btn primary" data-act="reboot" data-v=""><span>${t('إعادة التشغيل الحين', 'Restart now')}</span></button>
@@ -328,7 +397,7 @@ function doneBody(r) {
       <button class="btn sm" data-act="runClose"><span>${t('رجوع', 'Back')}</span></button>`;
   }
   const verified = r.outcome && r.outcome.verified;
-  return `<div class="card"><div class="big-ok"><div class="c">✓</div><h3>${verified ? t(`انكتب ${LE(r.partition)} وتطابق`, `${esc(r.partition)} written and verified`) : t(`انكتب ${LE(r.partition)}`, `${esc(r.partition)} written`)}</h3>
+  return `<div class="card"><div class="big-ok">${ghost('ok', 128)}<h3>${verified ? t(`انكتب ${LE(r.partition)} وتطابق`, `${esc(r.partition)} written and verified`) : t(`انكتب ${LE(r.partition)}`, `${esc(r.partition)} written`)}</h3>
     <div class="note">${verified ? t('قرينا القسم بعد الكتابة وبصمته نفس بصمة الملف.', 'The partition was read back and its SHA-256 equals the file’s.') : t('القراءة بعد الكتابة مقفلة في الإعدادات.', 'Reading back is off in Settings.')}</div></div>
     ${rows([[t('القسم', 'Partition'), esc(r.partition)], ['SHA-256', esc(short(r.sha256)) + (verified ? ' ✓' : '')], r.backup ? [t('النسخة القديمة', 'Previous copy'), esc('Backups/…' + r.backup.slice(-16))] : null])}</div>
     <button class="btn primary" data-act="reboot" data-v=""><span>${t('إعادة التشغيل الحين', 'Restart now')}</span></button>
@@ -345,7 +414,7 @@ function failBody(r, stepHtml) {
       : t('القسم ممكن تغيّر كله أو جزء منه، وما فيه نسخة قبل التفليش. لا تعيد التشغيل: رجّع نسخة من صفحة النسخ، أو من برنامج الويندوز.', 'The partition may be changed, all or part of it, and there is no copy from before. Do not restart: put a backup back from the Backups page, or from the Windows app.'))
     : r.kind === 'backup' ? t('ما انحفظ شي ناقص.', 'Nothing half-written was kept.')
     : t('ما انكتب شي على القسم، والجوال مثل ما كان.', 'Nothing was written; the phone is as it was.');
-  return `<div class="banner bad">${svg('warn')}<div class="body"><div class="big">${errText(r.error)}</div><div class="note">${note}</div></div></div>
+  return `${ghost('err', 120)}<div class="banner bad">${svg('warn')}<div class="body"><div class="big">${errText(r.error)}</div><div class="note">${note}</div></div></div>
     <div class="card"><div class="steps">${stepHtml}</div></div>
     ${written && r.backup ? `<button class="btn primary" data-act="restoreFrom" data-v="${esc(r.backup)}"${r.kind === 'image' ? ` data-file="${esc(r.partition)}.img"` : ''}>${svg('restore')}<span>${t('رجّع النسخة القديمة', 'Put the previous copy back')}</span></button>` : ''}
     <button class="btn" data-act="runClose"><span>${t('رجوع', 'Back')}</span></button>`;
@@ -359,7 +428,7 @@ P.backup = () => {
   if (!p || !p.root) return top + `<main>${p ? noRoot() : spinner(t('يقرا الجوال…', 'Reading the phone…'))}</main>` + nav();
   let items;
   if (!list) items = spinner(t('يقرا النسخ…', 'Reading the backups…'));
-  else if (!list.length) items = `<div class="card"><div class="empty"><div class="c">${svg('backup')}</div><h3>${t('ما فيه نسخ للحين', 'No backups yet')}</h3><div class="note">${t('خذ نسخة قبل أي تفليش. نفس ترتيب برنامج الويندوز والإضافة.', 'Take one before any flash. The same layout as the Windows app and the Companion.')}</div></div></div>`;
+  else if (!list.length) items = `<div class="card"><div class="empty">${ghost('empty', 120)}<h3>${t('ما فيه نسخ للحين', 'No backups yet')}</h3><div class="note">${t('خذ نسخة قبل أي تفليش. نفس ترتيب برنامج الويندوز والإضافة.', 'Take one before any flash. The same layout as the Windows app and the Companion.')}</div></div></div>`;
   else items = `<div class="card">${list.map(b => {
     const s = st.bk[b.name];
     const side = !b.mine ? chip('warn', t('جوال ثاني', 'Other phone'))
@@ -381,7 +450,7 @@ P.backup = () => {
   return top + `<main>
     <div class="row2"><button class="btn primary" data-act="bkNew"><span>${t('نسخة جديدة', 'New backup')}</span></button><button class="btn" data-act="bkVerifyAll" ${list && list.some(b => b.mine) ? '' : 'disabled'}><span>${t('تحقق من الكل', 'Verify all')}</span></button></div>
     ${items}${detail}
-  </main><button class="fab" data-act="bkNew" aria-label="${t('نسخة جديدة', 'New backup')}">+</button>` + nav();
+  </main>` + nav();
 };
 
 P.otg = () => {
@@ -445,27 +514,31 @@ P.more = () => {
 };
 
 P.settings = () => {
-  const s = st.s, seg = (key, opts) => `<div class="seg">${opts.map(([v, b, small]) => `<button class="${s[key] === v ? 'on' : ''}" data-act="set" data-k="${key}" data-v="${v}"><b>${b}</b>${small || ''}</button>`).join('')}</div>`;
-  const tog = (key, b, small) => `<button class="setrow" data-act="toggle" data-k="${key}"><div class="tx"><b>${b}</b><small>${small}</small></div><span class="toggle${s[key] ? ' on' : ''}"></span></button>`;
+  const s = st.s;
+  const tog = (key, b, small) => `<div class="setrow"><div class="tx"><b>${b}</b><small>${small}</small></div>${sw(s[key], 'toggle', key, `aria-label="${b}"`)}</div>`;
+  const dark = document.documentElement.dataset.theme !== 'light';
   return head(t('الإعدادات', 'Settings'), t('المظهر واللغة والأمان', 'Appearance, language and safety'), '', true) + `<main>
     <div class="card"><h2>${t('المظهر', 'Appearance')}</h2>
-      ${[['auto', 'device', t('تلقائي', 'Auto'), t('مثل الجوال: داكن بالليل وفاتح بالنهار', 'Like the phone: dark at night, light by day')], ['dark', 'about', t('داكن', 'Dark'), t('الألوان المطفية، مريحة للعين', 'Soft muted colours, easy on the eyes')], ['light', 'power', t('فاتح', 'Light'), t('خلفية فاتحة وواضحة', 'A bright, clear background')]].map(([v, i, b, sm]) => `<button class="opt${s.theme === v ? ' on' : ''}" style="width:100%;text-align:start" data-act="set" data-k="theme" data-v="${v}"><span class="oi">${svg(i)}</span><div><b>${b}</b><small>${sm}</small></div><span class="r"></span></button>`).join('<div style="height:6px"></div>')}
-      <div class="label" style="margin-top:14px">${t('حجم الخط', 'Text size')}</div>
-      <div class="seg size">${[['s', t('صغير', 'Small'), 12], ['m', t('عادي', 'Normal'), 14], ['l', t('كبير', 'Large'), 16], ['xl', t('أكبر', 'Larger'), 18]].map(([v, b, px]) => `<button class="${(s.textSize || 'm') === v ? 'on' : ''}" data-act="set" data-k="textSize" data-v="${v}"><b style="font-size:${px}px">${b}</b></button>`).join('')}</div>
+      ${segc('theme', s.theme, [['auto', t('تلقائي', 'Auto')], ['dark', t('داكن', 'Dark')], ['light', t('فاتح', 'Light')]], t('المظهر', 'Appearance'))}
+      <div class="note" style="margin-top:6px">${{ auto: t('مثل الجوال: داكن بالليل وفاتح بالنهار', 'Like the phone: dark at night, light by day'), dark: t('الألوان المطفية، مريحة للعين', 'Soft muted colours, easy on the eyes'), light: t('خلفية فاتحة وواضحة', 'A bright, clear background') }[s.theme] || ''}</div>
+      <div class="setrow"><div class="tx"><b>${t('الوضع الداكن', 'Dark theme')}</b></div>${sw(dark, 'set', 'theme', `data-v="${dark ? 'light' : 'dark'}" aria-label="${t('الوضع الداكن', 'Dark theme')}"`, true)}</div>
+      <div class="setrow"><div class="tx"><b>${t('صوت الأزرار', 'Button sound')}</b><small>${t('نقرة خفيفة مع كل ضغطة', 'A soft click on every press')}</small></div>${sw(fx.sound, 'sound', 'sound', `aria-label="${t('صوت الأزرار', 'Button sound')}"`)}</div>
+      <div class="label" style="margin-top:12px">${t('حجم الخط', 'Text size')}</div>
+      ${segc('textSize', s.textSize || 'm', [['s', t('صغير', 'Small')], ['m', t('عادي', 'Normal')], ['l', t('كبير', 'Large')], ['xl', t('أكبر', 'Larger')]], t('حجم الخط', 'Text size'))}
       <div class="label" style="margin-top:12px">${t('اللغة', 'Language')}</div>
-      ${seg('lang', [['ar', 'العربية'], ['en', 'English']])}</div>
+      ${segc('lang', s.lang, [['ar', 'العربية'], ['en', 'English']], t('اللغة', 'Language'))}</div>
     <div class="card"><h2>${t('الأمان', 'Safety')}</h2>
       ${tog('backupFirst', t('نسخة قبل كل تفليش', 'Back up before every flash'), t('ياخذ نسخة من القسم قبل الكتابة', 'Copies the partition before writing'))}
       ${tog('readBack', t('قراءة بعد الكتابة', 'Read back after writing'), t('يقارن القسم بالملف بعد التفليش', 'Compares the partition with the file'))}
-      <div class="setrow"><div class="tx"><b>${t('أقل بطارية للتفليش', 'Lowest battery to flash')}</b></div></div>
-      ${seg('minBattery', [[30, L('30%')], [50, L('50%')], [70, L('70%')]])}</div>
+      <div class="label" style="margin-top:8px">${t('أقل بطارية للتفليش', 'Lowest battery to flash')}</div>
+      ${segc('minBattery', s.minBattery, [[30, L('30%')], [50, L('50%')], [70, L('70%')]], t('أقل بطارية للتفليش', 'Lowest battery to flash'))}</div>
     <div class="card"><h2>${t('التحديثات', 'Updates')}</h2>
       ${tog('autoUpdate', t('تحقق تلقائياً من التحديثات', 'Check for updates automatically'), t('مرة باليوم من صفحة GitHub. لو قفلته، تتحقق بنفسك من هنا', 'Once a day, from GitHub. Off: you check yourself, here'))}
       <div class="setrow"><div class="tx"><b>${t('الإصدار', 'Version')} ${LE('v' + st.version)}</b><small>${updateLine()}</small></div>
         <button class="btn sm" style="width:auto" data-act="updCheck" ${st.upd.checking ? 'disabled' : ''}><span>${t('تحقق الحين', 'Check now')}</span></button></div>
       ${st.upd.result && st.upd.result.newer ? `<button class="btn sm noticeb" data-act="link" data-v="${esc(st.upd.result.page)}"><span>${t(`نزّل ${LE('v' + st.upd.result.latest)}`, `Get ${esc('v' + st.upd.result.latest)}`)}</span></button>` : ''}
       <div class="note" style="margin-top:6px">${t('التطبيق ما ينزّل ولا يركّب شي بنفسه: يفتح لك صفحة الإصدار وأنت تركّب.', 'The app never downloads or installs anything itself: it opens the release page and you install.')}</div></div>
-    <div class="card" style="border-color:var(--wline)"><h2>${t('وضع المطور', 'Developer mode')} <button class="toggle warn${s.dev ? ' on' : ''}" data-act="toggle" data-k="dev"></button></h2>
+    <div class="card devcard"><h2>${t('وضع المطور', 'Developer mode')} ${sw(s.dev, 'toggle', 'dev', `aria-label="${t('وضع المطور', 'Developer mode')}"`, false, true)}</h2>
       <div class="note" style="color:var(--text)">${t('يسمح بملفات مكتوبة لجهاز ثاني أو أندرويد ثاني أو كيرنل ثاني، بعد ما تكتب اسم القسم.', 'Allows files made for another device, Android version or kernel, once you type the partition name.')}</div>
       <div class="note" style="margin-top:6px;color:var(--danger)">${t('الملفات الخبيثة أو التالفة أو نسخ جوال ثاني تبقى ممنوعة دايماً.', 'Harmful or damaged files, and other phones’ backups, are always refused.')}</div></div>
   </main>` + nav();
@@ -480,17 +553,17 @@ P.logs = () => {
 };
 
 P.about = () => head(t('حول', 'About'), 'Fastboot Studio Mobile', '', true) + `<main>
-  <div class="hero"><div class="cookie"><img class="ic-dark" src="icon-themed.png" alt=""><img class="ic-light" src="icon-light.png" alt=""></div>
-    <h3 class="appname"><img class="an an-dark" src="appname-dark.svg" alt="Fastboot Studio Mobile"><img class="an an-light" src="appname-light.svg" alt="Fastboot Studio Mobile"></h3>
-    <div class="tag">${t('فلّش وخذ نسخة وروّت جوالك من الجوال نفسه، بأمان.', 'Flash, back up and root from the phone itself, safely.')}</div>
-    <div class="tags">${chip('', 'v' + esc(st.version))}${chip('', 'MIT')}${chip('', t('مجاني ومفتوح المصدر', 'Free & open source'))}</div>
-    <button class="btn primary sm" style="width:auto;margin-top:6px" data-act="updCheck"><span>${t('افحص التحديثات', 'Check for updates')}</span></button></div>
-  <div class="card"><div class="dev"><img class="tile" src="ifoknr-tile.svg" alt=""><div class="who"><img class="sig sig-dark" src="ifoknr-dark.svg" alt="IFOKNR"><img class="sig sig-light" src="ifoknr-light.svg" alt="IFOKNR"><svg class="swoosh" viewBox="0 0 220 16" preserveAspectRatio="none"><defs><linearGradient id="sw"><stop offset="0" stop-color="#cabeff"/><stop offset="1" stop-color="#edb8cc" stop-opacity=".2"/></linearGradient></defs><path d="M4 11 C 60 2, 120 2, 216 7" fill="none" stroke="url(#sw)" stroke-width="2.4" stroke-linecap="round"/></svg><div class="role">${t('المطوّر', 'Developer')}</div></div></div>
-  <div class="card list" style="padding:0">
+  <div class="card hero"><div class="hrow"><img class="bigic" src="icon.webp" alt="">
+    <div class="hid"><h3 class="appname"><img class="an an-dark" src="appname-dark.svg" alt="Fastboot Studio Mobile"><img class="an an-light" src="appname-light.svg" alt="Fastboot Studio Mobile"></h3>
+    <div class="tag">${t('فلّش وخذ نسخة وروّت جوالك من الجوال نفسه، بأمان.', 'Flash, back up and root from the phone itself, safely.')}</div></div></div>
+    <div class="tags">${chip('ok', 'v' + esc(st.version))}${chip('', 'MIT')}${chip('', t('مجاني ومفتوح المصدر', 'Free & open source'))}</div>
+    <button class="btn primary sm" style="width:auto" data-act="updCheck"><span>${t('افحص التحديثات', 'Check for updates')}</span></button></div>
+  <div class="card list"><h2>${t('الروابط', 'Links')}</h2>
     ${[['https://t.me/IFOKNR1', 'tg', 'Telegram', '@IFOKNR1'], ['https://t.me/BeNeXTBrO', 'tg', t('قروب التيليجرام', 'Telegram group'), 't.me/BeNeXTBrO'], ['https://github.com/ifoknr', 'gh', 'GitHub', 'github.com/ifoknr'], ['https://ifoknr.com', 'pc', t('كل أدواتي', 'All my tools'), 'ifoknr.com']].map(([u, i, b, s]) => `<button class="it" data-act="link" data-v="${u}"><div class="ic">${svg(i)}</div><div><b>${b}</b><small class="ltr">${s}</small></div><span class="chev">${A ? '‹' : '›'}</span></button>`).join('')}
-  </div></div>
+  </div>
   <div class="card"><h2>${t('مبني على', 'Built on')}</h2><div class="note" style="color:var(--text)">${t('مكتبة Fastboot Studio، المبنية على Fastboot Enhance من LibXZR (رخصة MIT).', 'The Fastboot Studio library, based on Fastboot Enhance by LibXZR (MIT License).')}</div>
     <div class="note" style="margin-top:8px">${t('التطبيق ما يرسل أي بيانات لأي جهة. الاتصال الوحيد: يسأل GitHub عن آخر إصدار.', 'The app sends no data anywhere. Its only connection asks GitHub for the latest version.')}</div></div>
+  <div class="card"><div class="dev"><img class="tile" src="ifoknr-mark.webp" width="40" height="40" alt=""><div class="who"><img class="sig sig-dark" src="ifoknr-dark.svg" alt="IFOKNR"><img class="sig sig-light" src="ifoknr-light.svg" alt="IFOKNR"><div class="role">${t('المطوّر', 'Developer')}</div></div></div></div>
   <div class="made">${t('صُنع بواسطة IFOKNR · 2026', 'Made by IFOKNR · 2026')}</div>
 </main>` + nav();
 
@@ -517,7 +590,8 @@ S.confirm = sh => {
       <div class="card" style="padding:10px 14px">${checkRows(c, ctx)}</div>
       <div class="note">${t(`للمتابعة اكتب اسم القسم ${LE(typed)}:`, `To go ahead, type the partition name ${esc(typed)}:`)}</div>
       <input class="typed" data-in="typed" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(typed)}">
-      <div class="row2"><button class="btn" data-act="sheetClose"><span>${t('إلغاء', 'Cancel')}</span></button><button class="btn warnb" id="typedGo" data-act="${go}" disabled><span>${dev ? t('فلّش على مسؤوليتي', 'Flash at my own risk') : t('فلّش', 'Flash')}</span></button></div>`);
+      ${slide(dev ? t('اسحب للتفليش على مسؤوليتي', 'Slide to flash at my own risk') : t('اسحب للتفليش', 'Slide to flash'), t('بدأ التفليش', 'Flashing started'), go, '', true)}
+      <button class="btn" data-act="sheetClose"><span>${t('إلغاء', 'Cancel')}</span></button>`);
   }
   if (c.verdict === 'ok') {
     // Even a file that checks out is written only after one more tap: no flash from a stray touch.
@@ -564,7 +638,8 @@ S.newBackup = () => {
 
 S.deleteBackup = sh => sheet('danger', `<h3>${t('حذف النسخة؟', 'Delete the backup?')}</h3><div class="note ltr">${esc(sh.name)}</div>
   <div class="note" style="color:var(--text)">${t('الحذف نهائي. إذا هذي آخر نسخة لجوالك، خذ نسخة جديدة قبل أي تفليش.', 'This cannot be undone. If it is your phone’s last backup, take a new one before flashing.')}</div>
-  <div class="row2"><button class="btn" data-act="sheetClose"><span>${t('إلغاء', 'Cancel')}</span></button><button class="btn danger" data-act="doDelete" data-v="${esc(sh.name)}"><span>${t('حذف', 'Delete')}</span></button></div>`);
+  ${slide(t('اسحب لحذف النسخة', 'Slide to delete'), t('يحذف', 'Deleting'), 'doDelete', `data-v="${esc(sh.name)}"`, false).replace('class="slide', 'class="slide danger')}
+  <button class="btn" data-act="sheetClose"><span>${t('خلّها', 'Keep it')}</span></button>`);
 
 S.dev = () => sheet('warn', `<div class="banner warn">${svg('warn')}<div class="body"><div class="big">${t('تشغيل وضع المطور؟', 'Turn on developer mode?')}</div>
   <div class="note">${t('يسمح بملفات مكتوبة لجهاز ثاني أو أندرويد ثاني بعد ما تكتب اسم القسم. ممكن الجوال ما يقلع، والنسخة الاحتياطية ترجّعه.', 'Files made for another device or Android version are allowed once you type the partition name. The phone may not start; the backup puts it back.')}</div></div></div>
@@ -576,7 +651,15 @@ S.message = sh => sheet(sh.color || 'line', `<div class="banner ${sh.kind || 'ba
 // ---------------------------------------------------------------- render
 
 const root = document.getElementById('root');
-let lastView = '';
+let lastView = '', lastToast = null;
+// The slide on the warning sheet waits until the partition name is typed.
+function setGo(off) {
+  const go = root.querySelector('#typedGo');
+  if (!go) return;
+  go.disabled = off;
+  const s = go.closest('.slide');
+  if (s) s.classList.toggle('off', off);
+}
 function render() {
   if (!st.ready) return;
   const view = st.tab + '/' + (st.page || '');
@@ -586,7 +669,8 @@ function render() {
   const sheetScroll = sheetEl ? sheetEl.scrollTop : 0;
   const typedEl = root.querySelector('[data-in=typed]');
   const typed = typedEl ? typedEl.value : null, typedFocus = typedEl && document.activeElement === typedEl;
-  root.innerHTML = P[st.tab]() + (st.sheet ? S[st.sheet.type](st.sheet) : '') + (st.toast ? `<div class="toast">${st.toast}</div>` : '');
+  fx.pre(root);
+  root.innerHTML = P[st.tab]() + (st.sheet ? S[st.sheet.type](st.sheet) : '') + (st.toast ? `<div class="toast" role="status">${svg('check')}<span>${st.toast}</span></div>` : '');
   const m = root.querySelector('main');
   if (m) m.scrollTop = scroll;
   const sh = root.querySelector('.sheet');
@@ -595,10 +679,16 @@ function render() {
   const typedNew = root.querySelector('[data-in=typed]');
   if (typedNew && typed != null) {
     typedNew.value = typed;
-    const go = root.querySelector('#typedGo');
-    if (go) go.disabled = typed.trim() !== st.sheet.check.typed;
+    setGo(typed.trim() !== st.sheet.check.typed);
     if (typedFocus) typedNew.focus();
   }
+  // Pages to the right of the last one slide in from that side; a page inside a tab comes in forward.
+  const order = v => { const [tb, pg] = v.split('/'); return navItems().findIndex(([k]) => k === tb) * 10 + (pg ? 1 : 0); };
+  const toastNew = st.toast && st.toast !== lastToast;
+  lastToast = st.toast;
+  fx.post(root, view, lastView, lastView ? Math.sign(order(view) - order(lastView)) : 0);
+  const tEl = root.querySelector('.toast');
+  if (tEl && toastNew && !fx.rm()) tEl.animate([{ opacity: 0, transform: 'translateY(12px) scale(0.96)' }, { opacity: 1, transform: 'none' }], { duration: 380, easing: fx.SPRING });
   lastView = view;
 }
 
@@ -707,7 +797,8 @@ function consent(el) {
 // One flash at a time; steps arrive through fbsEvent('progress').
 async function startRun(run, method, args, after) {
   st.sheet = null;
-  st.run = Object.assign({ lines: [], state: 'running', backupFirst: st.s.backupFirst, readBack: st.s.readBack }, run);
+  st.run = Object.assign({ lines: [], state: 'running', backupFirst: st.s.backupFirst, readBack: st.s.readBack, t0: Date.now() }, run);
+  st.run.est = estimate(st.run);
   render();
   try {
     const out = await call(method, args);
@@ -724,6 +815,18 @@ async function startRun(run, method, args, after) {
   render();
   if (after) after();
 }
+
+// The Liquid Dial counts the seconds without drawing the page again.
+setInterval(() => {
+  const r = st.run;
+  if (!r || r.state !== 'running') return;
+  const tm = root.querySelector('[data-ld=tm]'), band = root.querySelector('[data-ld=band]'), lbl = root.querySelector('[data-ld=lbl]');
+  if (!tm) return;
+  const e = Math.floor((Date.now() - r.t0) / 1000);
+  tm.textContent = mmss(e);
+  band.style.strokeDashoffset = (LD.len * (1 - Math.min(1, e / r.est))).toFixed(1);
+  if (e > r.est && lbl) lbl.textContent = t('تاخذ وقت أطول من التقدير، عادي', 'Taking longer than the estimate; that is fine');
+}, 1000);
 
 on('progress', d => {
   if (!st.run || !d) return;
@@ -750,7 +853,7 @@ function resetOtgFile() { Object.assign(st.o, { src: null, folder: null, check: 
 const actions = {
   tab: el => {
     if (st.run && st.run.state === 'running' && st.run.where !== el.dataset.v) toast(t('انتظر العملية تخلص', 'Wait for it to finish'));
-    st.tab = el.dataset.v; st.page = null; st.sheet = null; render();
+    st.tab = el.dataset.v; st.page = null; st.sheet = null; st.qa = false; render();
     if (st.tab === 'otg') scanOtg();
     if (st.tab === 'backup' && st.phone && st.phone.root) loadBackups();
   },
@@ -759,6 +862,23 @@ const actions = {
   link: el => call('open', { url: el.dataset.v }).catch(fail),
   refresh: () => refresh(),
   sheetClose: () => { st.sheet = null; render(); },
+  // The quick action menu opens in place, so its rows can rise.
+  qa: el => {
+    st.qa = !st.qa;
+    const q = el.closest('.qa');
+    q.classList.toggle('open', st.qa);
+    el.setAttribute('aria-expanded', String(st.qa));
+    q.querySelectorAll('[role=menuitem]').forEach(b => { b.tabIndex = st.qa ? 0 : -1; });
+    if (st.qa) { const f = q.querySelector('[role=menuitem]'); if (f) setTimeout(() => f.focus({ preventScroll: true }), 0); }
+  },
+  qaGo: el => {
+    st.qa = false;
+    const v = el.dataset.v;
+    if (v === 'flashTab') actions.tab({ dataset: { v: 'flash' } });
+    else if (v === 'pickFile') { actions.tab({ dataset: { v: 'flash' } }); actions.pickFile(); }
+    else actions[v]();
+  },
+  sound: el => { fx.setSound(!fx.sound); flip(el); },
 
   pickSource: () => { st.sheet = { type: 'pickBackup' }; render(); },
   pickBackup: () => { st.sheet = { type: 'pickBackup' }; render(); if (!st.backups) loadBackups(); },
@@ -908,13 +1028,17 @@ const actions = {
 
   set: async el => {
     const key = el.dataset.k, value = key === 'minBattery' ? +el.dataset.v : el.dataset.v;
+    const t0 = moveNow(el);
     try { st.s = await call('settings.set', { key, value }); } catch (e) { fail(e); }
+    await settle(t0);
     applyLook(); render();
   },
   toggle: async el => {
     const key = el.dataset.k;
     if (key === 'dev' && !st.s.dev) { st.sheet = { type: 'dev' }; render(); return; }
+    const t0 = flip(el);
     try { st.s = await call('settings.set', { key, value: !st.s[key] }); } catch (e) { fail(e); }
+    await settle(t0);
     recheck(); render();
   },
   devOn: async () => {
@@ -926,6 +1050,31 @@ const actions = {
   updHide: () => { st.upd.hidden = true; render(); },
   logs: async () => { try { st.logs = await call('logs'); } catch (e) { st.logs = []; } render(); },
   copyLogs: () => call('copy', { text: st.logs.join('\n') }).then(() => toast(t('انسخ السجل', 'Log copied'))).catch(fail),
+};
+
+// A switch or a segmented thumb moves at once, and the page is drawn again once it has arrived.
+function flip(el) {
+  if (el && el.classList.contains('sw')) {
+    const on = !el.classList.contains('on');
+    el.classList.toggle('on', on);
+    el.setAttribute('aria-checked', String(on));
+  }
+  return Date.now();
+}
+function moveNow(el) {
+  const g = el && el.closest('.segc');
+  if (g) {
+    g.style.setProperty('--i', el.dataset.j);
+    g.querySelectorAll('[role=radio]').forEach(b => { const a = b === el; b.classList.toggle('on', a); b.setAttribute('aria-checked', String(a)); });
+  } else flip(el);
+  return Date.now();
+}
+const settle = t0 => new Promise(r => setTimeout(r, fx.rm() ? 0 : Math.max(0, 260 - (Date.now() - t0))));
+
+// Slide to Confirm reached the end: run what its button used to.
+window.fbsSlideDone = s => {
+  const f = actions[s.dataset.go];
+  if (f && st.sheet) f(s);
 };
 
 // Developer mode changes what a check allows: checked again so the page never shows an old verdict.
@@ -944,8 +1093,7 @@ root.addEventListener('click', e => {
 root.addEventListener('input', e => {
   const el = e.target, k = el.dataset && el.dataset.in;
   if (k === 'typed') {
-    const go = root.querySelector('#typedGo');
-    if (go && st.sheet) go.disabled = el.value.trim() !== st.sheet.check.typed;
+    if (st.sheet) setGo(el.value.trim() !== st.sheet.check.typed);
   } else if (k === 'fexp') st.f.expected = el.value.trim();
   else if (k === 'kexp') st.k.expected = el.value.trim();
   else if (k === 'oexp') st.o.expected = el.value.trim();
@@ -959,6 +1107,7 @@ root.addEventListener('change', e => {
 
 // The phone's back button: a sheet, then a page, then the Device tab, then out of the app.
 window.fbsBack = () => {
+  if (st.qa) { st.qa = false; render(); return true; }
   if (st.sheet) { st.sheet = null; render(); return true; }
   if (st.run && st.run.state === 'running') { toast(t('لا تقفل التطبيق قبل ما تخلص العملية', 'Do not close the app until it finishes')); return true; }
   if (st.page) { st.page = null; render(); return true; }
