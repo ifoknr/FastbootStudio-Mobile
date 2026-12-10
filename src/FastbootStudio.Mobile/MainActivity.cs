@@ -21,13 +21,17 @@ namespace FastbootStudio.Mobile
     [Activity(Label = "@string/app_name", MainLauncher = true, Exported = true, Theme = "@style/AppTheme",
         LaunchMode = LaunchMode.SingleTask,
         ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize
-            | ConfigChanges.KeyboardHidden | ConfigChanges.Keyboard | ConfigChanges.UiMode | ConfigChanges.Density | ConfigChanges.Locale)]
+            | ConfigChanges.KeyboardHidden | ConfigChanges.Keyboard | ConfigChanges.UiMode | ConfigChanges.Density | ConfigChanges.Locale
+            // The page lays itself out and has its own language and text size: none of these needs a new activity,
+            // and a new one would drop the page in the middle of a flash.
+            | ConfigChanges.LayoutDirection | ConfigChanges.FontScale | ConfigChanges.Navigation | ConfigChanges.Touchscreen
+            | ConfigChanges.Mcc | ConfigChanges.Mnc | ConfigChanges.ColorMode | ConfigChanges.FontWeightAdjustment | ConfigChanges.GrammaticalGender)]
     [IntentFilter(new[] { UsbManager.ActionUsbDeviceAttached })]
     [MetaData(UsbManager.ActionUsbDeviceAttached, Resource = "@xml/usb_fastboot")]
     public class MainActivity : Activity
     {
         const string Page = "file:///android_asset/ui/index.html";
-        const int PickCode = 41, TreeCode = 42;
+        const int PickCode = 41, TreeCode = 42, SaveCode = 43;
 
         WebView web;
         Bridge bridge;
@@ -45,8 +49,10 @@ namespace FastbootStudio.Mobile
         {
             base.OnCreate(savedInstanceState);
             Settings settings = new Settings(this);
-            otg = new Otg(this);
+            otg = Otg.Shared(this);
             bridge = new Bridge(this, new Phone(this), settings, otg);
+            // From here the steps of a job still running from before reach this page, and the screen stays on for it.
+            Bridge.Attach(this);
 
             web = new WebView(this);
             web.SetBackgroundColor(Color.ParseColor(settings.Theme == "light" || (settings.Theme == "auto" && !SystemDark) ? "#F4F5F6" : "#0A0A0B"));
@@ -81,7 +87,25 @@ namespace FastbootStudio.Mobile
         protected override void OnDestroy()
         {
             try { UnregisterReceiver(receiver); } catch (Java.Lang.IllegalArgumentException) { }
-            otg?.Close();
+            Bridge.Detach(this);
+            // Nobody answers a picker any more: whoever waits for it gets "nothing picked".
+            pick?.TrySetResult(null);
+            pick = null;
+            // Closing waits for a flash still on the cable, so never on this thread; and when the
+            // activity is only being made again, the connection stays for the next one.
+            if (IsFinishing)
+            {
+                Otg closing = otg;
+                Task.Run(() => closing?.Close());
+            }
+            WebView w = web;
+            web = null;
+            if (w != null)
+            {
+                (w.Parent as ViewGroup)?.RemoveView(w);
+                w.RemoveJavascriptInterface("fbsNative");
+                w.Destroy();
+            }
             base.OnDestroy();
         }
 
@@ -119,6 +143,32 @@ namespace FastbootStudio.Mobile
             else Window.ClearFlags(WindowManagerFlags.KeepScreenOn);
         });
 
+        /// <summary>
+        /// Android 13 and later show a notification only with the person's leave. It is asked for once,
+        /// when the first job starts (its notification is what keeps the job alive in the background).
+        /// A "no" changes nothing for the job: the service still runs, without a visible notification.
+        /// </summary>
+        public void AskNotifications(Settings settings)
+        {
+            const string permission = "android.permission.POST_NOTIFICATIONS";
+            try
+            {
+                if (!OperatingSystem.IsAndroidVersionAtLeast(33) || settings.AskedNotifications)
+                    return;
+                settings.AskedNotifications = true;
+                RunOnUiThread(() =>
+                {
+                    try
+                    {
+                        if (!IsFinishing && !IsDestroyed && CheckSelfPermission(permission) != Permission.Granted)
+                            RequestPermissions(new[] { permission }, 44);
+                    }
+                    catch (Exception e) { Native.Log.Add("notification permission: " + e.Message); }
+                });
+            }
+            catch (Exception e) { Native.Log.Add("notification permission: " + e.Message); }
+        }
+
         /// <summary>Status and navigation bars in the page's colours.</summary>
         public void Bars(bool dark) => RunOnUiThread(() =>
         {
@@ -152,7 +202,8 @@ namespace FastbootStudio.Mobile
         /// <summary>Opens a link in the browser: only the project's own pages.</summary>
         public void Open(string url)
         {
-            if (url == null || !(url == "https://github.com/ifoknr" || url.StartsWith("https://github.com/ifoknr/", StringComparison.Ordinal) || url.StartsWith("https://t.me/", StringComparison.Ordinal)))
+            if (url == null || !(url == "https://github.com/ifoknr" || url.StartsWith("https://github.com/ifoknr/", StringComparison.Ordinal) || url.StartsWith("https://t.me/", StringComparison.Ordinal)
+                || url == "https://ifoknr.com" || url.StartsWith("https://ifoknr.com/", StringComparison.Ordinal)))
                 throw new BridgeError("bad-link");
             RunOnUiThread(() =>
             {
@@ -173,7 +224,8 @@ namespace FastbootStudio.Mobile
 
         Task<Android.Net.Uri> StartPick(Intent intent, int code)
         {
-            TaskCompletionSource<Android.Net.Uri> tcs = new TaskCompletionSource<Android.Net.Uri>();
+            // The answer comes on the main thread; what waits for it (copying the picked file) must not run there.
+            TaskCompletionSource<Android.Net.Uri> tcs = new TaskCompletionSource<Android.Net.Uri>(TaskCreationOptions.RunContinuationsAsynchronously);
             RunOnUiThread(() =>
             {
                 pick?.TrySetResult(null);
@@ -187,8 +239,74 @@ namespace FastbootStudio.Mobile
         protected override void OnActivityResult(int requestCode, Result resultCode, Intent data)
         {
             base.OnActivityResult(requestCode, resultCode, data);
-            if (requestCode == PickCode || requestCode == TreeCode)
+            if (requestCode == PickCode || requestCode == TreeCode || requestCode == SaveCode)
                 pick?.TrySetResult(resultCode == Result.Ok ? data?.Data : null);
+        }
+
+        /// <summary>
+        /// Opens the share sheet for a file in the export folder (by its name there). The app the
+        /// person picks may read that one file, through <see cref="ExportProvider"/>, and nothing else.
+        /// </summary>
+        public void ShareExport(string name)
+        {
+            Android.Net.Uri uri = ExportProvider.UriFor(name);
+            Intent send = new Intent(Intent.ActionSend);
+            send.SetType(FastbootStudio.Mobile.Core.ExportFolder.TypeOf(name));
+            send.PutExtra(Intent.ExtraStream, uri);
+            // In the clip as well, which is what carries the permission through the chooser.
+            send.ClipData = ClipData.NewRawUri(name, uri);
+            send.AddFlags(ActivityFlags.GrantReadUriPermission);
+            Intent chooser = Intent.CreateChooser(send, (string)null);
+            chooser.AddFlags(ActivityFlags.GrantReadUriPermission);
+            RunOnUiThread(() =>
+            {
+                try { StartActivity(chooser); }
+                catch (ActivityNotFoundException e) { Native.Log.Add("share: " + e.Message); }
+            });
+        }
+
+        /// <summary>Asks where to save a file (the system's own "save" page). Null when cancelled.</summary>
+        public Task<Android.Net.Uri> CreateDocument(string name, string type)
+        {
+            Intent intent = new Intent(Intent.ActionCreateDocument);
+            intent.AddCategory(Intent.CategoryOpenable);
+            intent.SetType(type);
+            intent.PutExtra(Intent.ExtraTitle, name);
+            return StartPick(intent, SaveCode);
+        }
+
+        /// <summary>The place the person chose, to write to or to read back.</summary>
+        public Stream OpenOutput(Android.Net.Uri uri) => ContentResolver.OpenOutputStream(uri, "wt");
+
+        public Stream OpenInput(Android.Net.Uri uri) => ContentResolver.OpenInputStream(uri);
+
+        /// <summary>Removes a file the app has just created there and could not finish: half an archive is not left behind.</summary>
+        public void Discard(Android.Net.Uri uri)
+        {
+            try { DocumentsContract.DeleteDocument(ContentResolver, uri); }
+            catch (Exception e) { Native.Log.Add("could not remove " + uri + ": " + e.Message); }
+        }
+
+        /// <summary>Asks where to save a text file (the system's own "save" page) and writes it there. False when cancelled or not written.</summary>
+        public async Task<bool> SaveText(string name, string text)
+        {
+            Android.Net.Uri uri = await CreateDocument(name, "text/plain");
+            if (uri == null)
+                return false;
+            try
+            {
+                using (Stream output = ContentResolver.OpenOutputStream(uri))
+                {
+                    byte[] bytes = System.Text.Encoding.UTF8.GetBytes(text ?? "");
+                    output.Write(bytes, 0, bytes.Length);
+                }
+                return true;
+            }
+            catch (Exception e)
+            {
+                Native.Log.Add("save " + name + " failed: " + e.Message);
+                return false;
+            }
         }
 
         public string DisplayName(Android.Net.Uri uri)
@@ -210,6 +328,8 @@ namespace FastbootStudio.Mobile
             catch (Exception e)
             {
                 Native.Log.Add("read " + uri + " failed: " + e.Message);
+                // Half a file is never left behind to be taken for the whole one later.
+                try { File.Delete(path); } catch (Exception) { }
                 return false;
             }
         }
@@ -291,8 +411,8 @@ namespace FastbootStudio.Mobile
 #pragma warning disable CA1422
                             : (UsbDevice)intent.GetParcelableExtra(UsbManager.ExtraDevice);
 #pragma warning restore CA1422
-                        activity.otg.Detached(gone);
-                        activity.bridge.Event("otg", new System.Text.Json.Nodes.JsonObject { ["attached"] = false });
+                        // The page hears of it once the connection is closed, so its next scan shows no open phone.
+                        activity.otg.Detached(gone, () => activity.bridge.Event("otg", new System.Text.Json.Nodes.JsonObject { ["attached"] = false }));
                         break;
                     case UsbManager.ActionUsbDeviceAttached:
                         activity.bridge.Event("otg", new System.Text.Json.Nodes.JsonObject { ["attached"] = true });

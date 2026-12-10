@@ -11,6 +11,9 @@
 @font-face { font-family: Kufi; src: url(fonts/NotoKufiArabic-Medium.ttf); font-weight: 500; }
 @font-face { font-family: Kufi; src: url(fonts/NotoKufiArabic-SemiBold.ttf); font-weight: 600; }
 @font-face { font-family: Kufi; src: url(fonts/NotoKufiArabic-Bold.ttf); font-weight: 700; }
+/* Roboto Mono (OFL, fonts/RobotoMono-OFL.txt) for serials, partition names, hashes and the log: the same letters on every phone. */
+@font-face { font-family: "Roboto Mono"; src: url(fonts/RobotoMono-Regular.woff2) format("woff2"); font-weight: 400; }
+@font-face { font-family: "Roboto Mono"; src: url(fonts/RobotoMono-Medium.woff2) format("woff2"); font-weight: 500; }
 
 /* Graphite and mint, matte. No violet.
    bg page, surface cards, well rows inside a card, raised tracks, line hairlines.
@@ -372,3 +375,21 @@ ol.how { padding-inline-start: 18px; font-size: calc(13px * var(--k)); color: va
   .capsule .sheen { display: none !important; }
   .spin, .step .b.run { animation: spin 1.8s linear infinite !important; }
 }
+
+/* Accessibility (kept from the review): a sheet that opens takes the focus without a ring around it, and touch
+   areas of at least 48px around the small controls; the controls themselves keep their size. */
+.sheet:focus, .sheet:focus-visible { outline: none; }
+header .back, button.chip, .btn.sm, .parts button { position: relative; }
+header .back::after, .btn.sm::after { content: ""; position: absolute; inset: -4px 0; }
+button.chip::after { content: ""; position: absolute; inset: -8px -4px; }
+.parts button::after { content: ""; position: absolute; inset: -6px 0; }
+@supports not (inset: 0) {
+  button.chip::after, header .back::after, .btn.sm::after, .parts button::after { content: none; }
+}
+/* A backup's whole name shows: its end is the date, the part that tells two backups apart. */
+.bk .n { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+/* The app's name and IFOKNR's never run past their card on a narrow phone with large text: they shrink whole. */
+.an, .sig { max-width: 100%; object-fit: contain; }
+.sig { object-position: left center; }
+[dir=rtl] .sig { object-position: right center; }
+.appname, .dev .who { max-width: 100%; min-width: 0; }

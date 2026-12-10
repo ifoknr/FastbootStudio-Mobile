@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
 
 namespace FastbootStudio.Mobile.Core
 {
@@ -18,6 +20,11 @@ namespace FastbootStudio.Mobile.Core
     public sealed class FastbootException : Exception
     {
         public FastbootException(string message) : base(message) { }
+
+        public FastbootException(string message, bool noReply) : base(message) { NoReply = noReply; }
+
+        /// <summary>The phone answered nothing at all (the link is gone or silent), as against answering FAIL.</summary>
+        public bool NoReply { get; }
     }
 
     /// <summary>
@@ -31,6 +38,7 @@ namespace FastbootStudio.Mobile.Core
         public const int MaxCommand = 64;
         const int ReplyTimeout = 30000;
         const int FlashTimeout = 120000;
+        const int RebootTimeout = 5000;
 
         readonly IFastbootTransport transport;
 
@@ -60,22 +68,56 @@ namespace FastbootStudio.Mobile.Core
         /// <summary>max-download-size: hex ("0x10000000") or decimal; null when not reported.</summary>
         public long? MaxDownloadSize()
         {
-            string value = TryGetVar("max-download-size");
-            if (string.IsNullOrEmpty(value))
+            return ParseSize(TryGetVar("max-download-size"));
+        }
+
+        /// <summary>
+        /// A size as a bootloader prints it: hex ("0x10000000") or decimal. Sizes have no sign,
+        /// so "0xFFFFFFFFFFFFFFFF" is the largest size there is, not -1; null when it is not a number.
+        /// </summary>
+        public static long? ParseSize(string value)
+        {
+            value = (value ?? "").Trim();
+            bool hex = value.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+            if (hex)
+                value = value.Substring(2);
+            if (!ulong.TryParse(value, hex ? NumberStyles.AllowHexSpecifier : NumberStyles.None, CultureInfo.InvariantCulture, out ulong size))
                 return null;
-            value = value.Trim();
-            try
+            return size > long.MaxValue ? long.MaxValue : (long)size;
+        }
+
+        /// <summary>
+        /// The allowed partitions the bootloader has, with their sizes ("partition-size:boot_a").
+        /// A bootloader that answers no partition-size at all still says which partitions have
+        /// slots: then those it knows are listed with size -1 (unknown), and the bootloader
+        /// itself refuses a flash to one it does not have.
+        /// </summary>
+        public Dictionary<string, long> AllowedPartitions()
+        {
+            Dictionary<string, long> sized = new Dictionary<string, long>(StringComparer.Ordinal);
+            List<string> known = new List<string>();
+            foreach (string b in FlashTargets.Allowed)
             {
-                return value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
-                    ? Convert.ToInt64(value.Substring(2), 16)
-                    : long.Parse(value);
+                string hasSlot = (TryGetVar("has-slot:" + b) ?? "").Trim();
+                string[] names = hasSlot == "yes" ? new[] { b + "_a", b + "_b" } : new[] { b };
+                if (hasSlot == "yes" || hasSlot == "no")
+                    known.AddRange(names);
+                foreach (string name in names)
+                {
+                    long? bytes = ParseSize(TryGetVar("partition-size:" + name));
+                    if (bytes.HasValue)
+                        sized[name] = bytes.Value;
+                }
             }
-            catch (FormatException) { return null; }
-            catch (OverflowException) { return null; }
+            if (sized.Count == 0)
+                foreach (string name in known)
+                    sized[name] = -1;
+            return sized;
         }
 
         /// <summary>Sends an image into the bootloader's buffer ("download:%08x", DATA, the bytes, OKAY).</summary>
-        public void Download(Stream data, long length, Action<long> progress = null)
+        /// <param name="cancel">Checked before every piece: a cancelled download throws OperationCanceledException with nothing written to any partition (the image only ever reached the bootloader's memory).</param>
+        public void Download(Stream data, long length, Action<long> progress = null, CancellationToken cancel = default)
         {
             if (length <= 0 || length > uint.MaxValue)
                 throw new ArgumentOutOfRangeException(nameof(length));
@@ -83,7 +125,12 @@ namespace FastbootStudio.Mobile.Core
             string reply = ReadReply(ReplyTimeout, out string kind);
             if (kind != "DATA")
                 throw new FastbootException(kind == "FAIL" ? reply : "unexpected reply to download: " + kind + reply);
-            long accepted = Convert.ToInt64(reply, 16);
+            long accepted;
+            try { accepted = Convert.ToInt64(reply.Trim(), 16); }
+            catch (Exception e) when (e is FormatException || e is OverflowException || e is ArgumentException)
+            {
+                throw new FastbootException("unexpected reply to download: DATA" + reply);
+            }
             if (accepted != length)
                 throw new FastbootException("the phone accepts " + accepted + " bytes, not " + length);
 
@@ -91,6 +138,7 @@ namespace FastbootStudio.Mobile.Core
             long sent = 0;
             while (sent < length)
             {
+                cancel.ThrowIfCancellationRequested();
                 int want = (int)Math.Min(buffer.Length, length - sent);
                 int read = ReadFully(data, buffer, want);
                 if (read != want)
@@ -110,11 +158,24 @@ namespace FastbootStudio.Mobile.Core
             Command("flash:" + partition, FlashTimeout);
         }
 
-        public void Reboot(string target = null)
+        /// <returns>
+        /// True when the bootloader answered OKAY. False when the command went out and the phone
+        /// then said nothing: some bootloaders restart at once without answering, and the link
+        /// dropping right after "reboot" is that restart. A FAIL is still an error.
+        /// </returns>
+        public bool Reboot(string target = null)
         {
             if (target != null && target != "bootloader" && target != "recovery" && target != "fastboot")
                 throw new ArgumentException("bad reboot target", nameof(target));
-            Command(target == null ? "reboot" : "reboot-" + target, ReplyTimeout);
+            try
+            {
+                Command(target == null ? "reboot" : "reboot-" + target, RebootTimeout);
+                return true;
+            }
+            catch (FastbootException e) when (e.NoReply)
+            {
+                return false;
+            }
         }
 
         /// <summary>
@@ -165,7 +226,7 @@ namespace FastbootStudio.Mobile.Core
             {
                 int read = transport.Read(packet, timeoutMs);
                 if (read < 4)
-                    throw new FastbootException(read <= 0 ? "no reply from the phone" : "short reply from the phone");
+                    throw new FastbootException(read <= 0 ? "no reply from the phone" : "short reply from the phone", read <= 0);
                 string text = Encoding.ASCII.GetString(packet, 0, read);
                 kind = text.Substring(0, 4);
                 string rest = text.Substring(4);
