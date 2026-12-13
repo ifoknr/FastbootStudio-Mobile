@@ -266,6 +266,8 @@ namespace FastbootStudio.Mobile.Core.Tests
         [InlineData("../persist", false)]
         [InlineData("BOOT_A", false)]
         [InlineData("", false)]
+        [InlineData("boot\n", false)]
+        [InlineData("boot_a\nreboot", false)]
         public void Only_plain_partition_names_reach_a_script(string name, bool ok)
         {
             Assert.Equal(ok, Sh.IsPartitionName(name));

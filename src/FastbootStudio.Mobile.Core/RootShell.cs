@@ -29,7 +29,8 @@ namespace FastbootStudio.Mobile.Core
         /// <summary>Single-quotes a value for sh: nothing inside is expanded.</summary>
         public static string Q(string value) => "'" + (value ?? "").Replace("'", "'\\''") + "'";
 
-        static readonly Regex PartitionName = new Regex("^[a-z0-9_]{1,64}$");
+        // \z, not $: "$" also matches before a trailing newline, and "boot\n" is not a name.
+        static readonly Regex PartitionName = new Regex("^[a-z0-9_]{1,64}\\z");
 
         /// <summary>Partition names come from by-name and the allowed list; anything else is not a name.</summary>
         public static bool IsPartitionName(string name) => name != null && PartitionName.IsMatch(name);
