@@ -5,6 +5,7 @@
 // &pf=pass|warn|fail|drain: the list before the first write (drain: the battery is low once a write job ran); &refuse=1: a backup the whole-restore refuses; &rfail=1: a restore that stops
 // at its second partition; &otg=side: a phone in recovery sideload on the cable; &sfail=1: a recovery that refuses the package.
 // &ffail=1: a flash whose read-back does not match.
+// &stopped=1: the app was closed in the middle of a flash before it started again;
 // &resume=1: the page comes back to a flash already running; &space=low: no room for a backup; &slow=1: a slow OTG send, to cancel.
 
 (function () {
@@ -30,7 +31,7 @@
   let pickIndex = 0;
   const logs = [];
   const log = l => logs.push(new Date().toTimeString().slice(0, 8) + ' ' + l);
-  let pending = null, otgPhone = null, otgStop = false, preflightSkip = false, restorePlan = null, rollbackOf = null;
+  let pending = null, otgPhone = null, otgStop = false, preflightSkip = false, restorePlan = null, rollbackOf = null, journalCleared = false;
   // A backup a write job made: listed like the app lists it, and the one a rollback puts back.
   const made = (name, set, parts) => {
     if (!backups.some(b => b.name === name)) backups.unshift({ name, serial: 'a1b2c3d4', model: '23078PND5G', set, kb: 8192 * parts.length, mine: true, files: files(parts) });
@@ -75,7 +76,14 @@
   }
 
   const handlers = {
-    'init': () => ({ settings, version: '1.0.0', systemDark: true, backupRoot: '/sdcard/FastbootStudio/Backups' }),
+    'init': () => {
+      // &stopped=1: the app was closed in the middle of a flash; its copy from before puts it back.
+      const stopped = q.get('stopped') === '1' && !journalCleared
+        ? { kind: 'image', partitions: ['init_boot_a'], at: 'write init_boot_a 8388608 bytes', backup: '23078PND5G_a1b2c3d4_20261009-091233', started: '2026-10-09 09:12:33' } : null;
+      if (stopped) rollbackOf = stopped.backup;
+      return { settings, version: '1.3.0', systemDark: true, backupRoot: '/sdcard/FastbootStudio/Backups', interrupted: stopped };
+    },
+    'journal.clear': () => { journalCleared = true; return null; },
     'settings.set': a => { if (a.key in settings) settings[a.key] = a.value; return Object.assign({}, settings); },
     'ui.bars': () => null,
     'device.refresh': () => phone,

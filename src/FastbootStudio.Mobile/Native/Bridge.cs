@@ -46,6 +46,14 @@ namespace FastbootStudio.Mobile.Native
         // undoes that job, without a backup of its own and with a low battery as a warning.
         static volatile string rollbackOf;
 
+        // The record of the write job running now, in the app's own storage (Core's JobJournal).
+        // One left from before the process started is a job Android stopped in the middle:
+        // shown on the Device page with its copy from before until the person dismisses it.
+        static JobJournal journal;
+        static volatile bool journaling;
+        static volatile JobRecord interrupted;
+        static int started, staleCleared;
+
         /// <summary>A restore plan as it was shown: the only one a restore may run.</summary>
         sealed class PendingRestore
         {
@@ -117,6 +125,8 @@ namespace FastbootStudio.Mobile.Native
                 if (runMeta != null && !runEnded)
                     runLines.Add(line);
             JobService.Step(null, line);
+            if (journaling)
+                journal.Step(line);
             Send("progress", new JsonObject { ["line"] = line });
         }
 
@@ -149,6 +159,55 @@ namespace FastbootStudio.Mobile.Native
             // Once for each start of the app, not each time the activity is made again (an app may still be reading).
             if (System.Threading.Interlocked.Exchange(ref exportsCleared, 1) == 0)
                 ExportFolder.Clear(ExportProvider.Folder(activity));
+            if (System.Threading.Interlocked.Exchange(ref started, 1) == 0)
+                Start(activity, phone);
+            phone.Flasher.BackupMade += (folder, sums) =>
+            {
+                if (journaling)
+                    journal.Backup(Path.GetFileName(folder));
+            };
+        }
+
+        /// <summary>
+        /// Once for each start of the process, before any job can run: a job record left over is
+        /// a job that was stopped in the middle; the copies of picked files and backup images in
+        /// the cache belong to no page any more.
+        /// </summary>
+        static void Start(MainActivity activity, Phone phone)
+        {
+            journal = new JobJournal(activity.FilesDir.AbsolutePath);
+            interrupted = journal.Read();
+            if (interrupted != null)
+            {
+                // Its copy from before undoes what it did: putting it back is a rollback.
+                rollbackOf = interrupted.Backup;
+                Log.Add("the last job did not end: " + interrupted.Kind + " " + string.Join(",", interrupted.Partitions) + " at " + interrupted.At
+                    + (interrupted.Backup == null ? "" : ", copy " + interrupted.Backup));
+            }
+            foreach (string cache in new[] { "pick", "backup" })
+                try { Directory.Delete(Path.Combine(phone.CacheDir, cache), true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+
+        static JsonNode Interrupted()
+        {
+            JobRecord r = interrupted;
+            return r == null ? null : new JsonObject
+            {
+                ["kind"] = r.Kind, ["partitions"] = Json.Strings(r.Partitions), ["at"] = r.At, ["backup"] = r.Backup, ["started"] = r.Started,
+            };
+        }
+
+        /// <summary>
+        /// Once a process, with root and no job running: the hidden .partial- folders a backup
+        /// left when the app was stopped in the middle of it.
+        /// </summary>
+        void ClearStale()
+        {
+            if (!phone.Root || busy.CurrentCount == 0 || System.Threading.Interlocked.Exchange(ref staleCleared, 1) != 0)
+                return;
+            ShellResult r = SuShell.Instance.Run(BackupListing.StaleScript(RootFlasher.BackupRoot));
+            foreach (string d in Sh.Lines(r.Output))
+                Log.Add("removed the unfinished backup " + d);
         }
 
         /// <summary>
@@ -224,8 +283,16 @@ namespace FastbootStudio.Mobile.Native
                     return new JsonObject
                     {
                         ["settings"] = settings.ToJson(), ["version"] = activity.Version, ["systemDark"] = activity.SystemDark,
-                        ["backupRoot"] = RootFlasher.BackupRoot,
+                        ["backupRoot"] = RootFlasher.BackupRoot, ["interrupted"] = Interrupted(),
                     };
+                case "journal.clear":
+                    // The person read it: the record goes, unless a job runs (whose record it is now).
+                    if (busy.CurrentCount > 0 && interrupted != null)
+                    {
+                        interrupted = null;
+                        journal.End();
+                    }
+                    return null;
                 case "settings.set":
                     settings.Set(Json.Str(a, "key"), a["value"]?.DeepClone());
                     return settings.ToJson();
@@ -233,7 +300,11 @@ namespace FastbootStudio.Mobile.Native
                     activity.Bars(Json.Bool(a, "dark"));
                     return null;
                 case "device.refresh":
-                    return phone.Refresh();
+                {
+                    JsonNode d = phone.Refresh();
+                    ClearStale();
+                    return d;
+                }
                 case "pick":
                     return await Pick();
                 case "pickFolder":
@@ -360,6 +431,15 @@ namespace FastbootStudio.Mobile.Native
                 // Android keeps the process while this shows; if it cannot be started, the job runs as before (JobService catches it all).
                 JsonObject run = a["run"] as JsonObject;
                 JobService.Begin(activity, Json.Str(run, "kind"), Json.Str(run, "partition"), settings.Lang);
+                // A write on this phone is recorded at each step, for when Android stops the app in the middle of it.
+                string kind = Json.Str(run, "kind");
+                if (kind == "image" || kind == "kernel" || kind == "restore")
+                {
+                    List<string> parts = (run["partitions"] as JsonArray)?.Select(p => p?.GetValue<string>()).ToList() ?? new List<string> { Json.Str(run, "partition") };
+                    interrupted = null;
+                    journal.Begin(kind, parts);
+                    journaling = true;
+                }
             }
             string error = null;
             JsonNode result = null;
@@ -394,6 +474,11 @@ namespace FastbootStudio.Mobile.Native
                 {
                     running = false;
                     live?.KeepAwake(false);
+                }
+                if (journaling)
+                {
+                    journaling = false;
+                    journal.End();
                 }
                 if (tracked)
                     JobService.End();

@@ -43,6 +43,16 @@ namespace FastbootStudio.Mobile.Core
             + "head -n 12 \"$d/backup-info.txt\" 2>/dev/null | sed 's/^/|/'; echo '@@sums'; cat \"$d/SHA256SUMS\" 2>/dev/null | sed 's/^/|/'; "
             + "echo \"@@kb $(du -sk \"$d\" | cut -f1)\"; done";
 
+        /// <summary>
+        /// Removes the hidden .partial- folders a backup left when the app was stopped in the
+        /// middle of it: only those where nothing (the folder itself included) changed in the
+        /// last <paramref name="minutes"/> minutes, so one being written now stays. Prints each
+        /// folder removed. Run only when no job of the app runs.
+        /// </summary>
+        public static string StaleScript(string root, int minutes = 10) =>
+            "for d in " + Sh.Q(root) + "/.partial-*; do [ -d \"$d\" ] || continue; "
+            + "[ -z \"$(find \"$d\" -mmin -" + minutes.ToString(System.Globalization.CultureInfo.InvariantCulture) + " 2>/dev/null | head -n 1)\" ] && rm -rf \"$d\" && echo \"${d##*/}\"; done; true";
+
         public static List<BackupEntry> Parse(string output)
         {
             List<BackupEntry> list = new List<BackupEntry>();

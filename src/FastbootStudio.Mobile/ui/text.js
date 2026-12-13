@@ -72,6 +72,15 @@ const M = {
   planBackup: (need, free) => t(`أول شي ينأخذ نسخة من الأقسام اللي بتنكتب${need != null && free != null ? `: تحتاج ${LE(mib(need))} · المتاح ${LE(mib(free))}` : ''}.`, `First, a backup of the partitions about to be overwritten is taken${need != null && free != null ? `: needs ${esc(mib(need))} · ${esc(mib(free))} free` : ''}.`),
   // Putting back the copy the last write made: it undoes that write, so no copy is taken first.
   rollbackNote: () => t('هذي النسخة اللي انأخذت قبل آخر كتابة، فترجيعها يلغي اللي صار. ما تنأخذ نسخة ثانية قبلها.', 'This is the copy made before the last write, so putting it back undoes it. No other copy is taken first.'),
+  // A write the app was stopped in the middle of (the job record left from before the app started again).
+  jobStopped: () => t('آخر كتابة ما خلصت', 'The last write did not finish'),
+  jobAt: (r, wrote) => t(
+    `التطبيق انقفل وهو يكتب ${LE((r.partitions || []).join(', '))}${r.started ? ` · ${LE(r.started)}` : ''}. وقف عند: ${LE(r.at || '?')}. `
+      + (!wrote ? 'ما بدأ يكتب، فالجوال مثل ما كان.' : r.backup ? 'لا تعيد تشغيل الجوال قبل ما ترجّع النسخة اللي انأخذت قبلها.' : 'ما فيه نسخة من قبلها: لا تعيد التشغيل، ورجّع نسخة من صفحة النسخ أو من برنامج الويندوز.'),
+    `The app was closed while it wrote ${esc((r.partitions || []).join(', '))}${r.started ? ` · ${esc(r.started)}` : ''}. It stopped at: ${esc(r.at || '?')}. `
+      + (!wrote ? 'It had not started writing, so the phone is as it was.' : r.backup ? 'Do not restart the phone before putting back the copy made just before.' : 'There is no copy from before: do not restart, and put a backup back from the Backups page or the Windows app.')),
+  jobCopy: name => t(`النسخة من قبل: ${LE(name)}`, `The copy from before: ${esc(name)}`),
+  jobDismiss: () => t('فهمت، أخفها', 'Got it, hide this'),
   putAllBack: () => t('رجّع كل شي مثل ما كان', 'Put everything back as it was'),
   putOneBack: part => t(`رجّع ${LE(part)} بس`, `Put back ${esc(part)} only`),
   planNoBackup: () => t('النسخة قبل التفليش مقفلة في الإعدادات: ما راح ينأخذ نسخة من اللي بينكتب عليه.', 'Backup before flashing is off in Settings: no copy is taken of what gets overwritten.'),

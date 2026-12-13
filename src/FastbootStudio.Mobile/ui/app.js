@@ -224,7 +224,7 @@ P.device = () => {
       [t('السلوت', 'Slot'), esc([p.slot || t('بدون', 'none'), p.ab ? 'A/B' : null, p.dynamic ? 'dynamic' : null].filter(Boolean).join(' · ')), !p.slot && A],
       p.serial ? [t('الرقم', 'Serial'), esc(p.serial)] : null])}</div>`;
   if (!p.root)
-    return top + `<main>${updateBanner()}${device}
+    return top + `<main>${stoppedBanner()}${updateBanner()}${device}
       <div class="banner warn">${svg('lock')}<div class="body"><div class="big">${t('التفليش على هذا الجوال يحتاج روت', 'Flashing this phone needs root')}</div>
       <div class="note">${t('ما لقينا صلاحية الروت. إذا عندك روت، وافق على طلب الصلاحية من مدير الروت وحدّث. وقائمة OTG تشتغل بدون روت عشان تنقذ جوال ثاني.', 'No root access was found. If the phone is rooted, allow the app in your root manager and refresh. The OTG menu works without root to rescue another phone.')}</div></div></div>
       <div class="card"><h2>${t('وش يشتغل', 'What works')}</h2>
@@ -243,7 +243,7 @@ P.device = () => {
   const hasStorage = typeof p.storageUsed === 'number';
   const dials = p.battery < 0 && !hasStorage ? '' : `<div class="card"><h2>${hasStorage ? t('البطارية والمساحة', 'Battery and storage') : t('البطارية', 'Battery')}</h2><div class="dials">
     ${p.battery >= 0 ? dial('batt', p.battery, t('البطارية', 'Battery'), '%') : ''}${hasStorage ? dial('store', p.storageUsed, t('المساحة', 'Storage'), '%') : `<div class="dialside"><span class="note">${t('أقل بطارية للتفليش', 'Lowest battery to flash')}</span><b class="ltr">${st.s.minBattery}%</b><span class="chip ${battOk ? 'ok' : 'bad'}">${battOk ? t('جاهز', 'Ready') : t('اشحن أول', 'Charge first')}</span></div>`}</div>${hasStorage && p.storageTotal > 0 ? `<div class="note" style="text-align:center;margin-top:6px">${M.phoneSpace(p.storageFree, p.storageTotal)}</div>` : ''}</div>`;
-  return top + `<main>${updateBanner()}${tiles}${dials}${device}
+  return top + `<main>${stoppedBanner()}${updateBanner()}${tiles}${dials}${device}
     <div class="card"><h2>${t('الكيرنل والحماية', 'Kernel and security')} ${p.avb ? chip(avbKind, 'AVB ' + esc(p.avb)) : ''}</h2>
     ${rows([[t('الكيرنل', 'Kernel'), esc(p.kernel)], p.kmi ? ['KMI', esc(p.kmi)] : null, [t('البوت لودر', 'Bootloader'), unlocked, A],
       p.selinux ? ['SELinux', esc(p.selinux)] : null, [t('الروت', 'Root'), esc(p.rootManager || t('متاح', 'Granted')), !p.rootManager && A]])}</div>
@@ -270,6 +270,19 @@ function quickMenu() {
 }
 
 // A newer version on GitHub: shown on the Device page until closed.
+// A write job the app was stopped in the middle of: what it was doing, and its copy from before.
+function stoppedBanner() {
+  const r = st.interrupted;
+  if (!r) return '';
+  // Nothing is written before the step after the copy: a job stopped at its start or its backup left the partitions as they were.
+  const wrote = !/^(start|backup)\b/.test(r.at || '');
+  // What it was writing is ticked in the plan of its copy; a kernel's partitions are named without the slot, so all of it.
+  const all = r.kind === 'kernel' ? '*' : (r.partitions || []).join(',') || '*';
+  return `<div class="banner ${wrote ? 'bad' : 'warn'}" role="alert">${svg('warn')}<div class="body"><div class="big">${M.jobStopped()}</div><div class="note">${M.jobAt(r, wrote)}</div>${r.backup ? `<div class="note">${M.jobCopy(r.backup)}</div>` : ''}</div></div>
+    ${wrote && r.backup && st.phone && st.phone.root ? `<button class="btn primary" data-act="restoreFrom" data-v="${esc(r.backup)}" data-all="${esc(all)}">${svg('restore')}<span>${t('رجّع النسخة القديمة', 'Put the previous copy back')}</span></button>` : ''}
+    <button class="btn sm" data-act="jobDismiss"><span>${M.jobDismiss()}</span></button>`;
+}
+
 function updateBanner() {
   const r = st.upd.result;
   if (!r || !r.newer || st.upd.hidden) return '';
@@ -1004,6 +1017,8 @@ async function startRun(run, method, args, after) {
   // t0 goes with the job's record, so the Liquid Dial of a page that comes back to it keeps counting from the start.
   const meta = Object.assign({ backupFirst: st.s.backupFirst, readBack: st.s.readBack, t0: Date.now() }, run);
   const r = st.run = Object.assign({ lines: [], state: 'running' }, meta);
+  // A new write on this phone takes the place of the record of the one that was stopped.
+  if (['image', 'kernel', 'restore'].includes(run.kind)) st.interrupted = null;
   r.est = estimate(r);
   earlyEnd = null;
   render();
@@ -1156,6 +1171,7 @@ const actions = {
     if (el.dataset.all) { st.tab = 'backup'; st.bkOpen = name; st.page = null; actions.bkRestoreAll({ dataset: { v: name, pre: el.dataset.all } }); loadBackups(); return; }
     st.tab = 'backup'; st.bkOpen = name; st.sheet = { type: 'restore', name }; render(); loadBackups();
   },
+  jobDismiss: () => { st.interrupted = null; call('journal.clear').catch(() => {}); render(); },
   reboot: el => call('reboot', { target: el.dataset.v || null }).catch(fail),
 
   bkOpen: el => { st.bkOpen = st.bkOpen === el.dataset.v ? null : el.dataset.v; render(); },
@@ -1433,7 +1449,7 @@ window.fbsBack = () => {
 async function start() {
   try {
     const i = await call('init');
-    st.s = i.settings; fx.setSound(st.s.sound, true); st.systemDark = i.systemDark; st.version = i.version || st.version; st.backupRoot = i.backupRoot || st.backupRoot;
+    st.s = i.settings; fx.setSound(st.s.sound, true); st.systemDark = i.systemDark; st.version = i.version || st.version; st.backupRoot = i.backupRoot || st.backupRoot; st.interrupted = i.interrupted || null;
   } catch (e) { console.error(e); }
   await reattach();
   st.ready = true;

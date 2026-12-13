@@ -7,6 +7,46 @@ namespace FastbootStudio.Mobile.Core.Tests
     public class BackupListingTests
     {
         [Fact]
+        public void Only_partial_folders_left_alone_for_ten_minutes_are_removed()
+        {
+            using FilePhone phone = new FilePhone();
+            string old = Path.Combine(phone.Backups, ".partial-23078PND5G_a1b2c3d4_20261018-101544");
+            string now = Path.Combine(phone.Backups, ".partial-23078PND5G_a1b2c3d4_20261213-101544");
+            string done = Path.Combine(phone.Backups, "23078PND5G_a1b2c3d4_20261009-091233");
+            foreach (string d in new[] { old, now, done })
+            {
+                Directory.CreateDirectory(d);
+                File.WriteAllText(Path.Combine(d, "boot_a.img"), "x");
+            }
+            System.DateTime long_ago = System.DateTime.Now.AddMinutes(-30);
+            foreach (string f in new[] { Path.Combine(old, "boot_a.img"), Path.Combine(done, "boot_a.img") })
+                File.SetLastWriteTime(f, long_ago);
+            Directory.SetLastWriteTime(old, long_ago);
+            Directory.SetLastWriteTime(done, long_ago);
+            // A folder being written now: its image changed a moment ago, the folder itself long ago.
+            Directory.SetLastWriteTime(now, long_ago);
+
+            var r = phone.Run(BackupListing.StaleScript(phone.Backups));
+
+            Assert.True(r.Ok);
+            Assert.Equal(".partial-23078PND5G_a1b2c3d4_20261018-101544", r.Output.Trim());
+            Assert.False(Directory.Exists(old));
+            Assert.True(Directory.Exists(now));
+            Assert.True(Directory.Exists(done));
+        }
+
+        [Fact]
+        public void Removing_stale_folders_where_there_are_none_is_fine()
+        {
+            using FilePhone phone = new FilePhone();
+            Assert.True(phone.Run(BackupListing.StaleScript(phone.Backups)).Ok);
+            Directory.CreateDirectory(phone.Backups);
+            var r = phone.Run(BackupListing.StaleScript(phone.Backups));
+            Assert.True(r.Ok);
+            Assert.Equal("", r.Output.Trim());
+        }
+
+        [Fact]
         public void The_listing_script_finds_finished_backups_newest_first()
         {
             using FilePhone phone = new FilePhone();
