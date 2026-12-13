@@ -234,6 +234,8 @@ namespace FastbootStudio.Mobile.Native
             if (!string.IsNullOrEmpty(serial) && !string.IsNullOrEmpty(usbSerial) && serial != usbSerial)
                 throw new BridgeError("serial-mismatch");
             serial = string.IsNullOrEmpty(serial) ? usbSerial : serial;
+            Log.Serial(usbSerial);
+            Log.Serial(serial);
             if (string.IsNullOrEmpty(serial))
                 throw new BridgeError("no-serial");
 

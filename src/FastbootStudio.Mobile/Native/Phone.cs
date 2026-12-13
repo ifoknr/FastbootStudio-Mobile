@@ -70,8 +70,8 @@ namespace FastbootStudio.Mobile.Native
             }
             // Kept for the support archive, with the serial cut to its last four characters.
             JsonObject masked = (JsonObject)o.DeepClone();
-            string serial = Props.Serial ?? "";
-            masked["serial"] = serial.Length > 4 ? new string('*', serial.Length - 4) + serial.Substring(serial.Length - 4) : serial;
+            Log.Serial(Props.Serial);
+            masked["serial"] = Redact.Mask(Props.Serial);
             LastDetails = masked.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
             return o;
         }

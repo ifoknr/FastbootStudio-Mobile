@@ -360,7 +360,8 @@ namespace FastbootStudio.Mobile.Native
                 case "logs":
                     return Json.Strings(Log.All());
                 case "copy":
-                    activity.Copy(Json.Str(a, "text") ?? "");
+                    // Lines of the log leave the app with the serials masked, as in the support archive.
+                    activity.Copy(Json.Bool(a, "log") ? Log.Mask(Json.Str(a, "text") ?? "") : Json.Str(a, "text") ?? "");
                     return null;
                 case "update.check":
                     return await UpdateCheckRun(Json.Bool(a, "force"));
@@ -389,7 +390,7 @@ namespace FastbootStudio.Mobile.Native
                         }
                     return null;
                 case "logs.save":
-                    return new JsonObject { ["saved"] = await activity.SaveText("fastboot-studio-log-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".txt", string.Join("\n", Log.All()) + "\n") };
+                    return new JsonObject { ["saved"] = await activity.SaveText("fastboot-studio-log-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".txt", string.Join("\n", Log.Masked()) + "\n") };
                 case "otg.reboot":
                     string target = Json.Str(a, "target");
                     if (target != null && target != "bootloader" && target != "recovery" && target != "fastboot")
@@ -842,6 +843,9 @@ namespace FastbootStudio.Mobile.Native
             PhoneIdentity id = phone.Identity;
             JsonArray list = new JsonArray();
             foreach (BackupEntry e in phone.Backups())
+            {
+                // Their names hold the serial too: masked in whatever of the log leaves the app.
+                Log.Serial(e.Serial);
                 list.Add(new JsonObject
                 {
                     ["name"] = e.Name, ["serial"] = e.Serial, ["model"] = e.Model, ["product"] = e.Product, ["date"] = e.Date,
@@ -851,6 +855,7 @@ namespace FastbootStudio.Mobile.Native
                         ["name"] = k, ["sha256"] = e.Sums[k], ["partition"] = BackupFolder.PartitionOf(k),
                     }).ToArray()),
                 });
+            }
             return list;
         }
 
@@ -1138,7 +1143,7 @@ namespace FastbootStudio.Mobile.Native
         /// <summary>The log and the phone's details (serial masked), as the two files of a support archive.</summary>
         void WriteSupport(Stream output)
         {
-            byte[] log = System.Text.Encoding.UTF8.GetBytes(string.Join("\n", Log.All()) + "\n");
+            byte[] log = System.Text.Encoding.UTF8.GetBytes(string.Join("\n", Log.Masked()) + "\n");
             byte[] device = System.Text.Encoding.UTF8.GetBytes("Fastboot Studio Mobile " + activity.Version + "\n" + phone.LastDetails + "\n");
             Tar.WriteFile(output, "log.txt", new MemoryStream(log), log.Length, DateTime.Now);
             Tar.WriteFile(output, "device.txt", new MemoryStream(device), device.Length, DateTime.Now);

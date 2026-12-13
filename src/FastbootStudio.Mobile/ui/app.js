@@ -1379,7 +1379,7 @@ const actions = {
       [t('الروت', 'Root'), p.root ? (p.rootManager || t('متاح', 'Granted')) : t('بدون روت', 'No root')], [t('الأقسام', 'Partitions'), (p.targets || []).join(', ')]];
     call('copy', { text: lines.filter(l => l[1]).map(l => l[0] + ': ' + l[1]).join('\n') }).then(() => toast(M.detailsCopied())).catch(fail);
   },
-  copyLogs: () => call('copy', { text: st.logs.join('\n') }).then(() => toast(t('انسخ السجل', 'Log copied'))).catch(fail),
+  copyLogs: () => call('copy', { text: st.logs.join('\n'), log: true }).then(() => toast(t('انسخ السجل، والأرقام التسلسلية مخفية', 'Log copied, serials masked'))).catch(fail),
 };
 
 // A switch or a segmented thumb moves at once, and the page is drawn again once it has arrived.

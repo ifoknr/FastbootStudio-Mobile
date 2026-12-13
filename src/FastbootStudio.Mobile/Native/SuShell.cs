@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Linq;
 using System.IO;
 using System.Threading.Tasks;
 using FastbootStudio.Mobile.Core;
@@ -163,6 +164,31 @@ namespace FastbootStudio.Mobile.Native
         {
             lock (lines)
                 return lines.ToArray();
+        }
+
+        // The serials of every phone the app has seen in this run (this one, one on the cable, backups' own).
+        static readonly System.Collections.Generic.HashSet<string> serials = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+
+        /// <summary>A phone's serial, to be masked in whatever of the log leaves the app.</summary>
+        public static void Serial(string serial)
+        {
+            if (!string.IsNullOrWhiteSpace(serial))
+                lock (lines)
+                    serials.Add(serial.Trim());
+        }
+
+        /// <summary>The log with every serial seen masked: for a support archive, a saved or a copied log.</summary>
+        public static string[] Masked()
+        {
+            lock (lines)
+                return lines.Select(l => Redact.Serials(l, serials)).ToArray();
+        }
+
+        /// <summary>Any text from the log (copied from the page) with every serial seen masked.</summary>
+        public static string Mask(string text)
+        {
+            lock (lines)
+                return Redact.Serials(text, serials);
         }
     }
 }
