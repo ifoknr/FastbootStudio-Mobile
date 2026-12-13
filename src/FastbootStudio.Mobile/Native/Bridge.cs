@@ -658,8 +658,22 @@ namespace FastbootStudio.Mobile.Native
             string name = activity.DisplayName(uri) ?? "file";
             string token = NewPickFolder(out string folder);
             string path = Path.Combine(folder, SafeName(name));
-            if (!activity.CopyTo(uri, path))
+            // The copy goes in the app's cache: a file that cannot fit there is refused before a byte is copied.
+            long? total = activity.DocumentSize(uri);
+            if (total != null && total.Value + RootFlasher.BackupMargin > activity.CacheFree())
+            {
+                try { Directory.Delete(folder, true); } catch (IOException) { }
+                Log.Add("pick " + name + ": " + total + " bytes, not enough room in the cache");
+                throw new BridgeError("pick-no-space");
+            }
+            // A big file takes a while: the page shows how far the copy is.
+            void Copied(long done) => Send("pickCopy", new JsonObject { ["name"] = name, ["done"] = done, ["total"] = total });
+            Copied(0);
+            if (!activity.CopyTo(uri, path, Copied))
+            {
+                try { Directory.Delete(folder, true); } catch (IOException) { }
                 throw new BridgeError("read-failed");
+            }
             long size = new FileInfo(path).Length;
             lock (picked)
                 picked[token] = new Picked { Path = path, Name = name, Size = size };

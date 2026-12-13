@@ -87,7 +87,13 @@
     'settings.set': a => { if (a.key in settings) settings[a.key] = a.value; return Object.assign({}, settings); },
     'ui.bars': () => null,
     'device.refresh': () => phone,
-    'pick': () => { const name = picks[pickIndex++ % picks.length]; return { token: 't' + pickIndex, name, size: /^lineage|ota/i.test(name) ? 1288490188 : name.endsWith('.zip') ? 32925696 : 8388608, zip: name.endsWith('.zip') }; },
+    'pick': async () => {
+      const name = picks[pickIndex++ % picks.length], size = /^lineage|ota/i.test(name) ? 1288490188 : name.endsWith('.zip') ? 32925696 : 8388608;
+      // &copy=slow: the copy into the app takes a while; &copy=full: no room for it.
+      if (q.get('copy') === 'full') throw 'pick-no-space';
+      if (q.get('copy') === 'slow') for (let d = 0; d <= size; d += size / 8) await new Promise(r => setTimeout(() => { window.fbsEvent('pickCopy', { name, done: d, total: size }); r(); }, 300));
+      return { token: 't' + pickIndex, name, size, zip: name.endsWith('.zip') };
+    },
     'pickFolder': () => ({ token: 'f1', name: 'Redmi_Note_12_9f8e7d6c_20260830-120501', serial: '9f8e7d6c', model: 'Redmi Note 12', date: '2026-08-30', hasSums: true,
       files: [{ name: 'boot_a.img', partition: 'boot_a', listed: true }, { name: 'vendor_boot_a.img', partition: 'vendor_boot_a', listed: true }] }),
     'flash.check': a => {

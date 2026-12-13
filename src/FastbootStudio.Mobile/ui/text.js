@@ -75,6 +75,7 @@ const M = {
   // Putting back the copy the last write made: it undoes that write, so no copy is taken first.
   rollbackNote: () => t('هذي النسخة اللي انأخذت قبل آخر كتابة، فترجيعها يلغي اللي صار. ما تنأخذ نسخة ثانية قبلها.', 'This is the copy made before the last write, so putting it back undoes it. No other copy is taken first.'),
   // A write the app was stopped in the middle of (the job record left from before the app started again).
+  copying: (name, pct) => t(`ينسخ ${LE(name)} للتطبيق${pct != null ? ` · ${L(pct + '%')}` : '…'}`, `Copying ${esc(name)} into the app${pct != null ? ` · ${pct}%` : '…'}`),
   jobStopped: () => t('آخر كتابة ما خلصت', 'The last write did not finish'),
   jobAt: (r, wrote) => t(
     `التطبيق انقفل وهو يكتب ${LE((r.partitions || []).join(', '))}${r.started ? ` · ${LE(r.started)}` : ''}. وقف عند: ${LE(r.at || '?')}. `
@@ -302,6 +303,8 @@ function errText(code) {
     'no-serial': t('الجوال الموصول ما أعطى رقمه', 'The connected phone gave no serial'),
     'too-big-for-download': t('الملف أكبر من اللي يستقبله البوت لودر مرة وحدة', 'The file is bigger than the bootloader accepts at once'),
     'otg-failed': t('الجوال الموصول رفض', 'The connected phone refused'),
+    'pick-no-space': t('ما فيه مساحة كافية في الجوال لنسخة من الملف', 'Not enough room on the phone for a copy of the file'),
+    'cache-space': t('ما فيه مساحة كافية في الجوال لنسخة من الصورة', 'Not enough room on the phone for a copy of the image'),
     'otg-flash-failed': t('الكتابة على الجوال الموصول ما كملت', 'The write on the connected phone did not finish'),
     'bad-link': t('رابط مو مسموح', 'Link not allowed'),
     'update-offline': t('ما فيه اتصال بالإنترنت', 'No internet connection'),

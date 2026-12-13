@@ -827,7 +827,7 @@ function render() {
   const typedEl = root.querySelector('[data-in=typed]');
   const typed = typedEl ? typedEl.value : null, typedFocus = typedEl && document.activeElement === typedEl;
   fx.pre(root);
-  root.innerHTML = P[st.tab]() + (st.sheet ? S[st.sheet.type](st.sheet) : '') + (st.toast ? `<div class="toast" role="status" aria-live="polite">${svg('check')}<span>${st.toast}</span></div>` : '');
+  root.innerHTML = P[st.tab]() + (st.sheet ? S[st.sheet.type](st.sheet) : '') + (st.copying ? copyingToast(st.copying) : st.toast ? `<div class="toast" role="status" aria-live="polite">${svg('check')}<span>${st.toast}</span></div>` : '');
   const m = root.querySelector('main');
   if (m) m.scrollTop = scroll;
   const sh = root.querySelector('.sheet');
@@ -862,6 +862,8 @@ function applyLook() {
 }
 
 let toastTimer = 0;
+const copyingToast = c => `<div class="toast" role="status" aria-live="polite"><span class="spin"></span><span>${M.copying(c.name, c.total ? Math.min(100, Math.floor(c.done * 100 / c.total)) : null)}</span></div>`;
+
 function toast(html) {
   st.toast = html;
   render();
@@ -1007,6 +1009,12 @@ async function gate(kind, then) {
   st.sheet = { type: 'preflight', kind, data: d, then, accept: false };
   render();
 }
+// A picked file is copied into the app before it is checked: a big one shows how far the copy is.
+on('pickCopy', d => { if (st.copying !== undefined) { st.copying = d; render(); } });
+async function pick() {
+  st.copying = null;
+  try { return await call('pick'); } finally { st.copying = undefined; render(); }
+}
 on('restorePlan', d => { if (st.sheet && st.sheet.type === 'restorePlan' && !st.sheet.plan) { st.sheet.progress = d; render(); } });
 
 // One flash at a time; steps arrive through fbsEvent('progress').
@@ -1106,7 +1114,7 @@ const actions = {
   pickBackup: () => { st.sheet = { type: 'pickBackup' }; render(); if (!st.backups) loadBackups(); },
   pickFile: async () => {
     let r;
-    try { r = await call('pick'); } catch (e) { fail(e); return; }
+    try { r = await pick(); } catch (e) { fail(e); return; }
     if (!r) return;
     if (r.zip) { st.k = { file: r, expected: '', check: null }; render(); checkKernel(); return; }
     st.k = null;
@@ -1261,7 +1269,7 @@ const actions = {
   sideClose: () => { st.o.side = null; render(); scanOtg(); },
   sidePick: async () => {
     let r;
-    try { r = await call('pick'); } catch (e) { fail(e); return; }
+    try { r = await pick(); } catch (e) { fail(e); return; }
     if (!r || !st.o.side) return;
     if (!r.zip) { toast(M.sideNotZip()); return; }
     st.o.side.file = r; render();
@@ -1300,7 +1308,7 @@ const actions = {
   },
   otgPickFile: async () => {
     let r;
-    try { r = await call('pick'); } catch (e) { fail(e); return; }
+    try { r = await pick(); } catch (e) { fail(e); return; }
     if (!r) return;
     if (r.zip) { st.sheet = { type: 'message', kind: 'info', color: 'notice', html: M.otgZip() }; render(); return; }
     st.o.folder = null; st.o.src = { type: 'file', token: r.token, name: r.name, size: r.size }; st.o.expected = '';

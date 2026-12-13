@@ -315,14 +315,44 @@ namespace FastbootStudio.Mobile
                 return c != null && c.MoveToFirst() ? c.GetString(0) : null;
         }
 
-        public bool CopyTo(Android.Net.Uri uri, string path)
+        /// <summary>The size a document says it has, or null when it does not say.</summary>
+        public long? DocumentSize(Android.Net.Uri uri)
+        {
+            try
+            {
+                using (ICursor c = ContentResolver.Query(uri, new[] { IOpenableColumns.Size }, null, null, null))
+                    return c != null && c.MoveToFirst() && !c.IsNull(0) ? c.GetLong(0) : (long?)null;
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>The bytes free where the app's cache is.</summary>
+        public long CacheFree() => new StatFs(CacheDir.AbsolutePath).AvailableBytes;
+
+        /// <param name="progress">Called with the bytes copied so far, now and then (not more than about four times a second).</param>
+        public bool CopyTo(Android.Net.Uri uri, string path, Action<long> progress = null)
         {
             try
             {
                 Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path));
                 using (Stream input = ContentResolver.OpenInputStream(uri))
                 using (FileStream output = File.Create(path))
-                    input.CopyTo(output, 1 << 20);
+                {
+                    byte[] buffer = new byte[1 << 20];
+                    long done = 0;
+                    System.Diagnostics.Stopwatch since = System.Diagnostics.Stopwatch.StartNew();
+                    int n;
+                    while ((n = input.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        output.Write(buffer, 0, n);
+                        done += n;
+                        if (progress != null && since.ElapsedMilliseconds >= 250)
+                        {
+                            progress(done);
+                            since.Restart();
+                        }
+                    }
+                }
                 return true;
             }
             catch (Exception e)

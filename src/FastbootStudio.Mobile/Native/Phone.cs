@@ -203,6 +203,14 @@ namespace FastbootStudio.Mobile.Native
             if (Directory.Exists(local))
                 Directory.Delete(local, true);
             string remote = RootFlasher.BackupRoot + "/" + name + "/";
+            // The image is copied into the app's cache: refused when it cannot fit there, not cut off half-way.
+            ShellResult size = su.Run("stat -c %s " + Sh.Q(remote + file));
+            if (size.Ok && long.TryParse(size.Output.Trim(), out long bytes)
+                && bytes + RootFlasher.BackupMargin > new Android.OS.StatFs(CacheDir).AvailableBytes)
+            {
+                Log.Add("fetch " + name + "/" + file + ": " + bytes + " bytes, not enough room in the cache");
+                throw new BridgeError("cache-space");
+            }
             foreach (string f in new[] { file, "SHA256SUMS", "backup-info.txt" })
                 if (!su.CopyOut(remote + f, Path.Combine(local, f)) && f != "backup-info.txt")
                     return null;
