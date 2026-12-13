@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.IO;
 using System.Threading.Tasks;
 using FastbootStudio.Mobile.Core;
@@ -12,19 +13,46 @@ namespace FastbootStudio.Mobile.Native
     {
         public static readonly SuShell Instance = new SuShell();
 
-        public ShellResult Run(string script)
+        // How long a command may take before it is stopped: a root manager that never answers the
+        // prompt, or a command that hangs, must not hold the app (and the one job at a time) for ever.
+        static readonly TimeSpan Command = TimeSpan.FromMinutes(15), Prompt = TimeSpan.FromSeconds(60),
+            LongJob = TimeSpan.FromMinutes(60), Copy = TimeSpan.FromMinutes(30);
+
+        /// <summary>Stops the process when it runs past its time limit; its reads then end and the caller sees a failure.</summary>
+        sealed class Watch : IDisposable
+        {
+            readonly Timer timer;
+            public volatile bool Expired;
+
+            public Watch(Process p, TimeSpan limit)
+            {
+                timer = new Timer(_ =>
+                {
+                    Expired = true;
+                    Log.Add("  stopped after " + limit.TotalMinutes.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " min without an end");
+                    try { p.Kill(true); } catch (Exception) { }
+                }, null, limit, Timeout.InfiniteTimeSpan);
+            }
+
+            public void Dispose() => timer.Dispose();
+        }
+
+        public ShellResult Run(string script) => Run(script, Command);
+
+        ShellResult Run(string script, TimeSpan limit)
         {
             Log.Add("$ " + (script.Length > 300 ? script.Substring(0, 300) + "…" : script));
             try
             {
                 using (Process p = Start())
+                using (Watch watch = new Watch(p, limit))
                 {
                     p.StandardInput.Write(script + "\nexit $?\n");
                     p.StandardInput.Close();
                     Task<string> error = p.StandardError.ReadToEndAsync();
                     string output = p.StandardOutput.ReadToEnd();
                     p.WaitForExit();
-                    ShellResult r = new ShellResult(p.ExitCode, output, error.Result);
+                    ShellResult r = watch.Expired ? new ShellResult(-1, output, "timeout") : new ShellResult(p.ExitCode, output, error.Result);
                     if (!r.Ok)
                         Log.Add("  exit " + r.ExitCode + (r.Error.Length > 0 ? ": " + r.Error.Trim() : ""));
                     return r;
@@ -44,6 +72,7 @@ namespace FastbootStudio.Mobile.Native
             try
             {
                 using (Process p = Start())
+                using (Watch watch = new Watch(p, LongJob))
                 {
                     p.StandardInput.Write(script + "\nexit $?\n");
                     p.StandardInput.Close();
@@ -56,7 +85,7 @@ namespace FastbootStudio.Mobile.Native
                         line?.Invoke(l);
                     }
                     p.WaitForExit();
-                    ShellResult r = new ShellResult(p.ExitCode, all.ToString(), error.Result);
+                    ShellResult r = watch.Expired ? new ShellResult(-1, all.ToString(), "timeout") : new ShellResult(p.ExitCode, all.ToString(), error.Result);
                     if (!r.Ok)
                         Log.Add("  exit " + r.ExitCode + (r.Error.Length > 0 ? ": " + r.Error.Trim() : ""));
                     return r;
@@ -80,6 +109,7 @@ namespace FastbootStudio.Mobile.Native
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(localPath));
                 using (Process p = Start())
+                using (Watch watch = new Watch(p, Copy))
                 using (FileStream file = File.Create(localPath))
                 {
                     p.StandardInput.Write("cat " + Sh.Q(remotePath) + "\nexit $?\n");
@@ -89,7 +119,7 @@ namespace FastbootStudio.Mobile.Native
                     p.WaitForExit();
                     if (p.ExitCode != 0)
                         Log.Add("  exit " + p.ExitCode + ": " + error.Result.Trim());
-                    return p.ExitCode == 0;
+                    return p.ExitCode == 0 && !watch.Expired;
                 }
             }
             catch (Exception e)
@@ -109,6 +139,7 @@ namespace FastbootStudio.Mobile.Native
             try
             {
                 using (Process p = Start())
+                using (Watch watch = new Watch(p, Copy))
                 {
                     p.StandardInput.Write(script + "\nexit $?\n");
                     p.StandardInput.Close();
@@ -117,7 +148,7 @@ namespace FastbootStudio.Mobile.Native
                     p.WaitForExit();
                     if (p.ExitCode != 0)
                         Log.Add("  exit " + p.ExitCode + ": " + error.Result.Trim());
-                    return p.ExitCode == 0;
+                    return p.ExitCode == 0 && !watch.Expired;
                 }
             }
             catch (Exception e)
@@ -130,7 +161,8 @@ namespace FastbootStudio.Mobile.Native
         /// <summary>True when su gives uid 0.</summary>
         public bool Available()
         {
-            ShellResult r = Run("id -u");
+            // The root manager's prompt: a person who never answers it gets "no root", not a page that waits for ever.
+            ShellResult r = Run("id -u", Prompt);
             return r.Ok && r.Output.Trim() == "0";
         }
 
