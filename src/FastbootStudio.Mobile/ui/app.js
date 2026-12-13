@@ -441,7 +441,7 @@ function doneBody(r) {
       <div class="note">${changed ? t('القسم تغيّر بعد التثبيت. شغّل الجوال من جديد عشان يشتغل الكيرنل.', 'The partition changed. Restart the phone to run the new kernel.') : t('شوف مخرجات AnyKernel3 تحت: ممكن رفض الملف.', 'See the AnyKernel3 output below: it may have refused the zip.')}</div></div>
       ${r.backup ? rows([[t('النسخة القديمة', 'Previous copy'), esc('Backups/…' + r.backup.slice(-16))]]) : ''}</div>
       <button class="btn primary" data-act="reboot" data-v=""><span>${t('إعادة التشغيل الحين', 'Restart now')}</span></button>
-      ${r.backup ? `<button class="btn" data-act="restoreFrom" data-v="${esc(r.backup)}">${svg('restore')}<span>${t('رجّع النسخة القديمة', 'Put the previous copy back')}</span></button>` : ''}
+      ${r.backup ? `<button class="btn" data-act="restoreFrom" data-v="${esc(r.backup)}" data-all="*">${svg('restore')}<span>${t('رجّع النسخة القديمة', 'Put the previous copy back')}</span></button>` : ''}
       <button class="btn sm" data-act="runClose"><span>${t('رجوع', 'Back')}</span></button>`;
   }
   const verified = r.outcome && r.outcome.verified;
@@ -460,7 +460,8 @@ function failBody(r, stepHtml) {
     return `<div class="banner bad" role="alert">${svg('warn')}<div class="body"><div class="big">${errText(r.error)}</div><div class="note">${M.restoreHow(!!o.failed, !!r.backup)}</div></div></div>
       <div class="card">${restoreLists(o)}</div>
       <div class="card"><div class="steps">${stepHtml}</div></div>
-      ${r.backup ? `<button class="btn primary" data-act="restoreFrom" data-v="${esc(r.backup)}"${o.failed ? ` data-file="${esc(o.failed)}.img"` : ''}>${svg('restore')}<span>${t('رجّع النسخة القديمة', 'Put the previous copy back')}</span></button>` : ''}
+      ${r.backup ? `<button class="btn primary" data-act="restoreFrom" data-v="${esc(r.backup)}" data-all="${esc((o.written || []).concat(o.failed ? [o.failed] : []).join(',') || '*')}">${svg('restore')}<span>${M.putAllBack()}</span></button>` : ''}
+      ${r.backup && o.failed ? `<button class="btn" data-act="restoreFrom" data-v="${esc(r.backup)}" data-file="${esc(o.failed)}.img">${svg('restore')}<span>${M.putOneBack(o.failed)}</span></button>` : ''}
       <button class="btn" data-act="runClose"><span>${t('رجوع', 'Back')}</span></button>`;
   }
   if (r.kind === 'sideload')
@@ -477,7 +478,7 @@ function failBody(r, stepHtml) {
     : t('ما انكتب شي على القسم، والجوال مثل ما كان.', 'Nothing was written; the phone is as it was.');
   return `${ghost('err', 120)}<div class="banner bad">${svg('warn')}<div class="body"><div class="big">${errText(r.error)}</div><div class="note">${note}</div></div></div>
     <div class="card"><div class="steps">${stepHtml}</div></div>
-    ${written && r.backup ? `<button class="btn primary" data-act="restoreFrom" data-v="${esc(r.backup)}"${r.kind === 'image' ? ` data-file="${esc(r.partition)}.img"` : ''}>${svg('restore')}<span>${t('رجّع النسخة القديمة', 'Put the previous copy back')}</span></button>` : ''}
+    ${written && r.backup ? `<button class="btn primary" data-act="restoreFrom" data-v="${esc(r.backup)}"${r.kind === 'image' ? ` data-file="${esc(r.partition)}.img"` : ' data-all="*"'}>${svg('restore')}<span>${t('رجّع النسخة القديمة', 'Put the previous copy back')}</span></button>` : ''}
     <button class="btn" data-act="runClose"><span>${t('رجوع', 'Back')}</span></button>`;
 }
 
@@ -661,7 +662,7 @@ S.confirm = sh => {
   // Every confirmation names what is about to be written: the partition, its slot, and which phone.
   const part = ctx === 'kernel' ? typed + ((st.phone && st.phone.slot) || '') : sh.check.partition;
   const partSlot = /_[ab]$/.test(part) ? part.slice(-2) : '';
-  const target = `<div class="note" style="color:var(--text)">${ctx === 'otg' ? M.targetOtg(part, partSlot, st.o.phone ? st.o.phone.serial : '') : M.targetThis(part, partSlot)}</div>`;
+  const target = `<div class="note" style="color:var(--text)">${ctx === 'otg' ? M.targetOtg(part, partSlot, st.o.phone ? st.o.phone.serial : '') : M.targetThis(part, partSlot)}</div>${sh.check.rollback ? `<div class="note">${M.rollbackNote()}</div>` : ''}`;
   if (c.verdict === 'block') {
     const over = c.items.some(i => i.level === 'block' && i.override);
     const hard = c.items.some(i => i.level === 'block' && !i.override);
@@ -687,7 +688,7 @@ S.confirm = sh => {
     const where = ctx === 'kernel' ? t('تثبيت الكيرنل على هذا الجوال', 'Install the kernel on this phone')
       : ctx === 'otg' ? t(`كتابة ${LE(sh.check.partition)} على الجوال الموصول`, `Write ${esc(sh.check.partition)} to the connected phone`)
       : t(`كتابة ${LE(sh.check.partition)} على هذا الجوال`, `Write ${esc(sh.check.partition)} on this phone`);
-    return sheet('accent', `<div class="banner ok">${svg('shield')}<div class="body"><div class="big">${t('الملف مطابق ✓', 'The file checks out ✓')}</div><div class="note">${where}${ctx !== 'otg' && st.s.backupFirst ? t('، بعد نسخة احتياطية من القسم الحالي.', ', after a backup of the current partition.') : '.'}</div></div></div>
+    return sheet('accent', `<div class="banner ok">${svg('shield')}<div class="body"><div class="big">${t('الملف مطابق ✓', 'The file checks out ✓')}</div><div class="note">${where}${ctx !== 'otg' && st.s.backupFirst && !sh.check.rollback ? t('، بعد نسخة احتياطية من القسم الحالي.', ', after a backup of the current partition.') : '.'}</div></div></div>
       ${target}
       <div class="row2"><button class="btn" data-act="sheetClose"><span>${t('إلغاء', 'Cancel')}</span></button><button class="btn primary" data-act="${go}"><span>${t('فلّش', 'Flash')}</span></button></div>`);
   }
@@ -743,7 +744,7 @@ S.preflight = sh => {
     <div class="card" style="padding:6px 12px">${list}</div>
     ${d.blocked ? `<div class="banner bad" role="alert">${svg('warn')}<div class="body note">${M.pfBlocked()}</div></div>` : d.allPass ? '' : tick('pfAccept', sh.accept, M.pfAccept())}
     ${d.blocked ? '' : `<div class="note">${M.pfOnce()}</div>`}
-    ${backup && backup.values[0] !== 'today' && st.phone && st.phone.root ? `<button class="btn sm" data-act="pfBackup">${svg('backup')}<span>${M.pfBackupNow()}</span></button>` : ''}
+    ${backup && backup.values[0] !== 'today' && backup.values[0] !== 'rollback' && st.phone && st.phone.root ? `<button class="btn sm" data-act="pfBackup">${svg('backup')}<span>${M.pfBackupNow()}</span></button>` : ''}
     <div class="row2"><button class="btn" data-act="sheetClose"><span>${t('إلغاء', 'Cancel')}</span></button><button class="btn primary" data-act="pfGo" ${d.blocked || (!d.allPass && !sh.accept) ? 'disabled' : ''}><span>${M.pfGo()}</span></button></div>`);
 };
 
@@ -762,7 +763,7 @@ S.restorePlan = sh => {
   return sheet(can.length ? 'accent' : 'warn', `<h3>${M.planTitle()}</h3><div class="note" style="color:var(--text)">${M.planTo(p)}</div><div class="note">${M.planNote()}</div>
     ${can.length ? `<div class="card" style="padding:4px 12px">${can.map(row).join('')}</div>` : `<div class="banner warn">${svg('warn')}<div class="body note">${M.planNone()}</div></div>`}
     ${skipped.length ? `<div class="card" style="padding:8px 12px"><h2 style="margin-bottom:4px">${M.planSkipped()}</h2>${skipped.map(i => vrow('plain', '–', LE(i.partition || i.file), M.planReason(i.reason))).join('')}</div>` : ''}
-    <div class="note">${p.backupFirst ? M.planBackup(chosen.length ? need : null, p.free) : M.planNoBackup()}</div>
+    <div class="note">${p.rollback ? M.rollbackNote() : p.backupFirst ? M.planBackup(chosen.length ? need : null, p.free) : M.planNoBackup()}</div>
     ${short ? `<div class="banner warn" role="alert">${svg('warn')}<div class="body note">${M.spaceShort()}</div></div>` : ''}
     <div class="row2"><button class="btn" data-act="sheetClose"><span>${t('إلغاء', 'Cancel')}</span></button><button class="btn primary" data-act="planGo" ${chosen.length && !short ? '' : 'disabled'}><span>${M.planGo(chosen.length)}</span></button></div>`);
 };
@@ -771,7 +772,7 @@ S.restoreConfirm = sh => {
   const p = sh.plan, chosen = p.items.filter(i => i.state !== 'skipped' && sh.sel[i.file]);
   return sheet('warn', `<div class="banner warn">${svg('warn')}<div class="body"><div class="big">${M.planTitle()}</div><div class="note">${M.confirmRestore(p, chosen.length)}</div></div></div>
     <div class="card" style="padding:8px 12px">${rows(chosen.map(i => [LE(i.partition), esc(mib(i.bytes))]))}</div>
-    <div class="note">${p.backupFirst ? M.planBackup(null, null) : M.planNoBackup()}</div>
+    <div class="note">${p.rollback ? M.rollbackNote() : p.backupFirst ? M.planBackup(null, null) : M.planNoBackup()}</div>
     <div class="row2"><button class="btn" data-act="sheetClose"><span>${t('إلغاء', 'Cancel')}</span></button><button class="btn warnb" data-act="doRestore"><span>${M.planGo(chosen.length)}</span></button></div>`);
 };
 
@@ -1114,12 +1115,12 @@ const actions = {
   flash: () => {
     const c = st.f.check;
     if (!c || !c.check.canFlash) return;
-    gate('image', () => { st.sheet = { type: 'confirm', ctx: 'image', check: c }; render(); });
+    gate(c.rollback ? 'rollback' : 'image', () => { st.sheet = { type: 'confirm', ctx: 'image', check: c }; render(); });
   },
   doFlash: el => {
     const c = st.f.check, args = Object.assign({ checkId: c.checkId }, consent(el));
     const size = st.f.src && st.f.src.size;
-    startRun({ kind: 'image', where: 'flash', partition: c.partition, size, sha256: c.check.sha256 }, 'flash.run', args, () => { st.f.check = null; loadBackups(); });
+    startRun({ kind: 'image', where: 'flash', partition: c.partition, size, sha256: c.check.sha256, backupFirst: st.s.backupFirst && !c.rollback, rollback: !!c.rollback }, 'flash.run', args, () => { st.f.check = null; loadBackups(); });
   },
   why: el => {
     const c = { image: st.f.check, kernel: st.k && st.k.check, otg: st.o.check }[el.dataset.v];
@@ -1151,6 +1152,8 @@ const actions = {
     call('run.clear').catch(() => {});
     const name = el.dataset.v;
     if (el.dataset.file) { actions.useBackup({ dataset: { v: name, file: el.dataset.file } }); return; }
+    // The whole copy from before, with what the job wrote ticked ("*": all of it).
+    if (el.dataset.all) { st.tab = 'backup'; st.bkOpen = name; st.page = null; actions.bkRestoreAll({ dataset: { v: name, pre: el.dataset.all } }); loadBackups(); return; }
     st.tab = 'backup'; st.bkOpen = name; st.sheet = { type: 'restore', name }; render(); loadBackups();
   },
   reboot: el => call('reboot', { target: el.dataset.v || null }).catch(fail),
@@ -1188,7 +1191,9 @@ const actions = {
     try {
       const p = await call('restore.plan', { name: sh.name });
       // What the plan includes starts ticked; what it only offers (the other slot, vbmeta) starts unticked.
-      (p.items || []).forEach(i => { if (i.state === 'include') sh.sel[i.file] = true; });
+      // Putting back after a job: what the job wrote is ticked, whatever the plan would have offered.
+      const pre = el.dataset.pre ? el.dataset.pre.split(',') : null;
+      (p.items || []).forEach(i => { if (pre ? i.state !== 'skipped' && (pre[0] === '*' || pre.includes(i.partition)) : i.state === 'include') sh.sel[i.file] = true; });
       sh.plan = p;
     } catch (e) { sh.err = e.message; }
     if (st.sheet === sh) render();
@@ -1197,12 +1202,12 @@ const actions = {
   planGo: () => {
     const sh = st.sheet;
     if (!sh || !sh.plan) return;
-    gate('restore', () => { st.sheet = { type: 'restoreConfirm', plan: sh.plan, sel: sh.sel }; render(); });
+    gate(sh.plan.rollback ? 'rollback' : 'restore', () => { st.sheet = { type: 'restoreConfirm', plan: sh.plan, sel: sh.sel }; render(); });
   },
   doRestore: () => {
     const sh = st.sheet, p = sh.plan, chosen = p.items.filter(i => i.state !== 'skipped' && sh.sel[i.file]);
     st.tab = 'backup'; st.page = null;
-    startRun({ kind: 'restore', where: 'backup', name: p.name, serial: p.serial, slot: p.slot, partitions: chosen.map(i => i.partition) },
+    startRun({ kind: 'restore', where: 'backup', name: p.name, serial: p.serial, slot: p.slot, partitions: chosen.map(i => i.partition), backupFirst: !!p.backupFirst, rollback: !!p.rollback },
       'restore.run', { planId: p.planId, files: chosen.map(i => i.file) }, () => loadBackups());
   },
   bkExport: async el => {

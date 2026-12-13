@@ -70,6 +70,10 @@ const M = {
   planTo: (p) => t(`على هذا الجوال ${LE((p.model || '') + ' · ' + (p.serial || ''))}${M.slotWord(p.slot)}`, `To this phone, ${esc((p.model || '') + ' · ' + (p.serial || ''))}${M.slotWord(p.slot)}`),
   planNote: () => t('كل صورة مرّت بنفس فحص التفليش العادي. الكتابة قسم قسم مع قراءة بعد كل قسم، وتوقف عند أول خطأ.', 'Every image went through the same check as a single flash. They are written one by one, each read back, and it stops at the first failure.'),
   planBackup: (need, free) => t(`أول شي ينأخذ نسخة من الأقسام اللي بتنكتب${need != null && free != null ? `: تحتاج ${LE(mib(need))} · المتاح ${LE(mib(free))}` : ''}.`, `First, a backup of the partitions about to be overwritten is taken${need != null && free != null ? `: needs ${esc(mib(need))} · ${esc(mib(free))} free` : ''}.`),
+  // Putting back the copy the last write made: it undoes that write, so no copy is taken first.
+  rollbackNote: () => t('هذي النسخة اللي انأخذت قبل آخر كتابة، فترجيعها يلغي اللي صار. ما تنأخذ نسخة ثانية قبلها.', 'This is the copy made before the last write, so putting it back undoes it. No other copy is taken first.'),
+  putAllBack: () => t('رجّع كل شي مثل ما كان', 'Put everything back as it was'),
+  putOneBack: part => t(`رجّع ${LE(part)} بس`, `Put back ${esc(part)} only`),
   planNoBackup: () => t('النسخة قبل التفليش مقفلة في الإعدادات: ما راح ينأخذ نسخة من اللي بينكتب عليه.', 'Backup before flashing is off in Settings: no copy is taken of what gets overwritten.'),
   planSkipped: () => t('ما تنكتب', 'Not written'),
   planNone: () => t('ما فيه في هالنسخة شي ينكتب من الجوال.', 'Nothing in this backup can be written from the phone.'),
@@ -140,13 +144,16 @@ function preText(i) {
   const power = v[3] === 'charging' ? t(' · يشحن', ' · charging') : '';
   switch (i.code) {
     case 'battery': return v[0] === 'unknown' ? [t('البطارية غير معروفة', 'Battery level unknown'), t('تأكد إنها تكفي قبل ما تكمل', 'Make sure it is enough before going on')]
-      : v[0] === 'low' ? [t(`البطارية ${L(v[1] + '%')}: أقل من ${L(v[2] + '%')}`, `Battery ${esc(v[1])}%: below the ${esc(v[2])}% minimum`), t('اشحن الجوال قبل أي كتابة', 'Charge the phone before any write') + power]
+      : v[0] === 'low' ? [t(`البطارية ${L(v[1] + '%')}: أقل من ${L(v[2] + '%')}`, `Battery ${esc(v[1])}%: below the ${esc(v[2])}% minimum`), (i.level === 'warn'
+        ? t('رجّع النسخة الحين إذا تقدر توصله بالشاحن: الجوال الحين ممكن ما يقلع', 'Put the copy back now, on the charger if you can: as it is, the phone may not start')
+        : t('اشحن الجوال قبل أي كتابة', 'Charge the phone before any write')) + power]
       : [t(`البطارية ${L(v[1] + '%')}`, `Battery ${esc(v[1])}%`), t(`الحد الأدنى ${L(v[2] + '%')}`, `The minimum is ${esc(v[2])}%`) + power];
     case 'root': return v[0] === 'ok' ? [t('صلاحية الروت متاحة', 'Root access granted')] : [t('ما فيه صلاحية روت', 'No root access'), t('وافق على التطبيق في مدير الروت وحدّث صفحة الجهاز', 'Allow the app in your root manager and refresh the Device page')];
     case 'bootloader': return v[0] === 'unlocked' ? [t('البوت لودر مفتوح', 'Bootloader unlocked')]
       : v[0] === 'locked' ? [t('البوت لودر مقفل', 'Bootloader locked'), t('الصور المعدّلة ما تقلع على بوت لودر مقفل. الصور الأصلية عادي.', 'Modified images do not start on a locked bootloader. Stock images are fine.')]
       : [t('حالة البوت لودر غير معروفة', 'Bootloader state unknown'), t('إذا كان مقفل، الصور المعدّلة ما تقلع', 'If it is locked, modified images will not start')];
-    case 'backup': return v[0] === 'today' ? [t('فيه نسخة من اليوم للي بينكتب عليه', 'There is a backup from today of what gets written')]
+    case 'backup': return v[0] === 'rollback' ? [t('يرجّع النسخة اللي انأخذت قبل آخر كتابة', 'Puts back the copy made before the last write'), t('ما تنأخذ نسخة ثانية فوق القسم المتغيّر', 'No new copy is made of the changed partition')]
+      : v[0] === 'today' ? [t('فيه نسخة من اليوم للي بينكتب عليه', 'There is a backup from today of what gets written')]
       : v[0] === 'automatic' ? [t('نسخة تنأخذ تلقائي قبل الكتابة', 'A backup is taken by itself before the write'), t('ما فيه نسخة من اليوم في سجل التطبيق', 'No backup from today in the app’s record')]
       : [t('ما فيه نسخة من اليوم، والنسخة التلقائية مقفلة', 'No backup from today, and the automatic one is off'), t('لو صار شي، ما فيه نسخة ترجع لها', 'If something goes wrong there is nothing to go back to')];
     case 'space': return v[0] === 'unknown' ? [t('المساحة المتاحة غير معروفة', 'Free space unknown'), t('النسخة التلقائية تحتاج مكان', 'The automatic backup needs room')]

@@ -38,14 +38,22 @@ namespace FastbootStudio.Mobile.Native
         // One for the whole app: when Android makes the activity again, a write started before still holds it.
         static readonly SemaphoreSlim busy = new SemaphoreSlim(1, 1);
         readonly Dictionary<string, Picked> picked = new Dictionary<string, Picked>(StringComparer.Ordinal);
-        Pending pending;
+        // The last check of each kind ("image", "kernel", "otg"): a check on one page never takes the place of another's.
+        readonly Dictionary<string, Pending> pending = new Dictionary<string, Pending>(StringComparer.Ordinal);
         PendingRestore restore;
+
+        // The copy the last write job made before it wrote (Core's Rollback): putting it back
+        // undoes that job, without a backup of its own and with a low battery as a warning.
+        static volatile string rollbackOf;
 
         /// <summary>A restore plan as it was shown: the only one a restore may run.</summary>
         sealed class PendingRestore
         {
             public string Id = Guid.NewGuid().ToString("N"), Name;
             public List<RestoreItem> Items;
+
+            /// <summary>Putting back the copy the last write job made (<see cref="rollbackOf"/>).</summary>
+            public bool Rollback;
         }
 
         // The list shown before the first write of each kind in a session (Core's Preflight). Kept
@@ -133,13 +141,20 @@ namespace FastbootStudio.Mobile.Native
             this.settings = settings;
             this.otg = otg;
             ledger = new Ledger(activity.FilesDir.AbsolutePath);
+            // The SHA-256s the flasher computed while it made a backup, kept before anything is
+            // written: not read back from the shared storage, where another app may change them.
+            Ledger keep = ledger;
+            phone.Flasher.BackupMade = (folder, sums) => keep.Record(Path.GetFileName(folder), sums);
             // What was shared before the app last closed has been read by now: the export folder starts empty.
             // Once for each start of the app, not each time the activity is made again (an app may still be reading).
             if (System.Threading.Interlocked.Exchange(ref exportsCleared, 1) == 0)
                 ExportFolder.Clear(ExportProvider.Folder(activity));
         }
 
-        /// <summary>Keeps, in the app's own storage, the SHA-256s of a backup the app (or the module, from the app) just made.</summary>
+        /// <summary>
+        /// Keeps, in the app's own storage, the SHA-256s of a backup the module just made from the
+        /// app. The app's own backups are kept as the flasher makes them (BackupMade).
+        /// </summary>
         void RecordBackup(string folder)
         {
             string name = folder == null ? null : Path.GetFileName(folder);
@@ -166,6 +181,9 @@ namespace FastbootStudio.Mobile.Native
             public string Serial;
             public CheckResult Check;
             public AnyKernelZip Zip;
+
+            /// <summary>An image of the copy the last write job made (<see cref="rollbackOf"/>).</summary>
+            public bool Rollback;
         }
 
         [JavascriptInterface]
@@ -401,8 +419,11 @@ namespace FastbootStudio.Mobile.Native
         List<string> PreflightTargets(string kind)
         {
             List<string> targets = new List<string>();
-            if (kind == "image" && pending?.Kind == "image")
-                targets.Add(pending.Partition);
+            Pending image;
+            lock (picked)
+                pending.TryGetValue("image", out image);
+            if (kind == "image" && image != null)
+                targets.Add(image.Partition);
             else if (kind == "kernel")
                 // The same partitions the installer backs up before it runs, vendor_kernel_boot included.
                 targets.AddRange(AnyKernelInstaller.Touched(phone.Partitions, phone.Props?.Slot));
@@ -502,18 +523,23 @@ namespace FastbootStudio.Mobile.Native
         {
             lock (picked)
             {
-                Pending p = pending;
-                if (p == null || p.Kind != kind || p.Id != Json.Str(a, "checkId"))
-                    throw new BridgeError("check-expired");
-                pending = null;
+                Pending p = Peek(a, kind) ?? throw new BridgeError("check-expired");
+                pending.Remove(kind);
                 return p;
             }
+        }
+
+        /// <summary>The check of this kind the call names, left in place; null when it is not the last one.</summary>
+        Pending Peek(JsonObject a, string kind)
+        {
+            lock (picked)
+                return pending.TryGetValue(kind, out Pending p) && p.Id == Json.Str(a, "checkId") ? p : null;
         }
 
         JsonObject Keep(Pending p, string typed)
         {
             lock (picked)
-                pending = p;
+                pending[p.Kind] = p;
             Log.Add("check " + Path.GetFileName(p.Path) + " -> " + p.Partition + ": " + p.Check.VerdictFor(settings.DeveloperMode));
             foreach (CheckItem i in p.Check.Items)
                 Log.Add("  " + i);
@@ -591,7 +617,7 @@ namespace FastbootStudio.Mobile.Native
                 foreach (string old in Directory.GetDirectories(root).OrderByDescending(Directory.GetCreationTimeUtc).Skip(3))
                 {
                     string t = Path.GetFileName(old);
-                    if ((pending?.Path != null && pending.Path.StartsWith(old + "/", StringComparison.Ordinal))
+                    if (pending.Values.Any(p => p.Path != null && p.Path.StartsWith(old + "/", StringComparison.Ordinal))
                         || (inUse != null && inUse.StartsWith(old + "/", StringComparison.Ordinal)))
                         continue;
                     try { Directory.Delete(old, true); } catch (IOException) { }
@@ -642,6 +668,7 @@ namespace FastbootStudio.Mobile.Native
                 BackupFolder folder = phone.Fetch(name, file, inUse) ?? throw new BridgeError("backup-unreadable");
                 p.Path = Path.Combine(folder.Path, file);
                 p.Check = ImageCheck.FromBackup(folder, file, partition, bytes, id, ledger.Get(name));
+                p.Rollback = Rollback.Is(name, rollbackOf);
             }
             else
             {
@@ -649,24 +676,37 @@ namespace FastbootStudio.Mobile.Native
                 p.Path = f.Path;
                 p.Check = ImageCheck.FromFile(f.Path, partition, bytes, id, Json.Str(a, "expected"));
             }
-            return Keep(p, baseName);
+            JsonObject r = Keep(p, baseName);
+            r["rollback"] = p.Rollback;
+            return r;
+        }
+
+        /// <summary>After a write job that was not a rollback: the copy a rollback now puts back.</summary>
+        static void Wrote(string backupFolder, bool wrote)
+        {
+            rollbackOf = Rollback.After(rollbackOf, backupFolder == null ? null : Path.GetFileName(backupFolder), wrote);
         }
 
         JsonNode FlashRun(JsonObject a)
         {
             RequireRoot();
+            // Putting back the copy the last job made undoes it: no new backup over the half-written
+            // partition, and a low battery is on the list to accept (a refusal would leave it broken).
+            bool rollback = Peek(a, "image")?.Rollback == true;
             // Before the check is taken: a low battery leaves it to be used once the phone is charged.
-            RequireBattery();
-            RequirePreflight("image");
+            if (!rollback)
+                RequireBattery();
+            RequirePreflight(rollback ? "rollback" : "image");
             Pending p = Take(a, "image");
             inUse = p.Path;
             FlashOutcome o = phone.Flasher.Flash(p.Path, p.Partition, p.Check, ConsentFrom(a, settings), phone.Identity,
-                settings.BackupFirst, settings.ReadBack, Progress);
-            RecordBackup(o.BackupFolder);
+                settings.BackupFirst && !p.Rollback, settings.ReadBack, Progress);
+            if (!p.Rollback)
+                Wrote(o.BackupFolder, o.Touched);
             return new JsonObject
             {
                 ["partition"] = p.Partition, ["written"] = o.Written, ["touched"] = o.Touched, ["verified"] = o.Verified, ["error"] = o.Error,
-                ["backup"] = o.BackupFolder == null ? null : Path.GetFileName(o.BackupFolder), ["sha256"] = p.Check.Sha256,
+                ["backup"] = o.BackupFolder == null ? null : Path.GetFileName(o.BackupFolder), ["sha256"] = p.Check.Sha256, ["rollback"] = p.Rollback,
             };
         }
 
@@ -699,7 +739,7 @@ namespace FastbootStudio.Mobile.Native
             AnyKernelInstaller installer = new AnyKernelInstaller(SuShell.Instance, phone.Flasher);
             KernelOutcome o = installer.Install(p.Path, p.Zip, ConsentFrom(a, settings), phone.Identity, phone.Props.Slot,
                 settings.BackupFirst, Progress);
-            RecordBackup(o.BackupFolder);
+            Wrote(o.BackupFolder, o.Ran || o.Changed);
             return new JsonObject
             {
                 ["installed"] = o.Installed, ["changed"] = o.Changed, ["ran"] = o.Ran, ["error"] = o.Error,
@@ -758,7 +798,6 @@ namespace FastbootStudio.Mobile.Native
             string folder = phone.Flasher.Backup(parts, phone.Identity, "boot", Progress);
             if (folder == null)
                 throw new BridgeError(phone.Flasher.BackupError ?? "backup-failed");
-            RecordBackup(folder);
             return new JsonObject { ["name"] = Path.GetFileName(folder) };
         }
 
@@ -808,7 +847,7 @@ namespace FastbootStudio.Mobile.Native
                 // The copy was only for the check: the write fetches it again and the flasher compares it with this check's SHA-256.
                 try { if (folder != null) File.Delete(Path.Combine(folder.Path, item.File)); } catch (IOException) { }
             }
-            PendingRestore p = new PendingRestore { Name = name, Items = plan };
+            PendingRestore p = new PendingRestore { Name = name, Items = plan, Rollback = Rollback.Is(name, rollbackOf) };
             lock (picked)
                 restore = p;
             Log.Add("restore plan " + name + ": " + string.Join(", ", plan.Select(i => i.File + " " + i.State + (i.Reason == null ? "" : " (" + i.Reason + ")"))));
@@ -824,20 +863,23 @@ namespace FastbootStudio.Mobile.Native
             return new JsonObject
             {
                 ["planId"] = p.Id, ["name"] = name, ["serial"] = id?.Serial, ["model"] = id?.Model, ["slot"] = phone.Props?.Slot, ["items"] = items,
-                ["backupFirst"] = settings.BackupFirst, ["free"] = phone.Flasher.FreeBytes(RootFlasher.BackupRoot),
+                ["backupFirst"] = settings.BackupFirst && !p.Rollback, ["rollback"] = p.Rollback, ["free"] = phone.Flasher.FreeBytes(RootFlasher.BackupRoot),
             };
         }
 
         JsonNode RestoreRun(JsonObject a)
         {
             RequireRoot();
-            RequireBattery();
-            RequirePreflight("restore");
             PendingRestore p;
             lock (picked)
+                p = restore != null && restore.Id == Json.Str(a, "planId") ? restore : null;
+            // Putting back the copy the last job made: no backup first, a low battery to accept (FlashRun).
+            if (p?.Rollback != true)
+                RequireBattery();
+            RequirePreflight(p?.Rollback == true ? "rollback" : "restore");
+            lock (picked)
             {
-                p = restore;
-                if (p == null || p.Id != Json.Str(a, "planId"))
+                if (p == null || restore != p)
                     throw new BridgeError("check-expired");
                 restore = null;
             }
@@ -855,12 +897,13 @@ namespace FastbootStudio.Mobile.Native
             {
                 BackupFolder folder = phone.Fetch(p.Name, file);
                 return folder == null ? null : Path.Combine(folder.Path, file);
-            }, phone.Flasher, phone.Identity, settings.BackupFirst, settings.ReadBack, Progress);
-            RecordBackup(o.BackupFolder);
+            }, phone.Flasher, phone.Identity, settings.BackupFirst && !p.Rollback, settings.ReadBack, Progress);
+            if (!p.Rollback)
+                Wrote(o.BackupFolder, o.Written.Count > 0 || o.Failed != null);
             return new JsonObject
             {
                 ["written"] = Json.Strings(o.Written), ["failed"] = o.Failed, ["notWritten"] = Json.Strings(o.NotWritten), ["error"] = o.Error,
-                ["backup"] = o.BackupFolder == null ? null : Path.GetFileName(o.BackupFolder), ["name"] = p.Name,
+                ["backup"] = o.BackupFolder == null ? null : Path.GetFileName(o.BackupFolder), ["name"] = p.Name, ["rollback"] = p.Rollback,
             };
         }
 

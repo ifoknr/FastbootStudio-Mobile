@@ -2,7 +2,7 @@
 // A pretend phone for previews and screenshots in a desktop browser. Not packed into the app.
 // ?lang=ar|en&theme=dark|light&root=0&dev=1&otg=1
 // &sizes=0: an OTG bootloader that gives no partition sizes; &silent=1: one that restarts without answering.
-// &pf=pass|warn|fail: the list before the first write; &refuse=1: a backup the whole-restore refuses; &rfail=1: a restore that stops
+// &pf=pass|warn|fail|drain: the list before the first write (drain: the battery is low once a write job ran); &refuse=1: a backup the whole-restore refuses; &rfail=1: a restore that stops
 // at its second partition; &otg=side: a phone in recovery sideload on the cable; &sfail=1: a recovery that refuses the package.
 // &ffail=1: a flash whose read-back does not match.
 // &resume=1: the page comes back to a flash already running; &space=low: no room for a backup; &slow=1: a slow OTG send, to cancel.
@@ -30,7 +30,13 @@
   let pickIndex = 0;
   const logs = [];
   const log = l => logs.push(new Date().toTimeString().slice(0, 8) + ' ' + l);
-  let pending = null, otgPhone = null, otgStop = false, preflightSkip = false, restorePlan = null;
+  let pending = null, otgPhone = null, otgStop = false, preflightSkip = false, restorePlan = null, rollbackOf = null;
+  // A backup a write job made: listed like the app lists it, and the one a rollback puts back.
+  const made = (name, set, parts) => {
+    if (!backups.some(b => b.name === name)) backups.unshift({ name, serial: 'a1b2c3d4', model: '23078PND5G', set, kb: 8192 * parts.length, mine: true, files: files(parts) });
+    rollbackOf = name;
+    return name;
+  };
   const otgDevice = { id: '/dev/bus/usb/001/002', name: 'Android', maker: 'Xiaomi', vid: '18d1', pid: 'd00d', permitted: false, open: false };
 
   const item = (level, code, values, override) => ({ level, original: override && level === 'warn' ? 'block' : level, override: !!override, code, values: values || [] });
@@ -80,26 +86,30 @@
       if (!root) throw 'no-root';
       const name = a.source === 'file' ? picks[(pickIndex - 1 + picks.length) % picks.length] : null;
       const r = imageCheck(Object.assign({ name: a.name }, a, name ? { name } : {}), phone);
-      return keep('image', r.part, result(r.items), a.base);
+      const rollback = a.source === 'backup' && a.name === rollbackOf;
+      const k = keep('image', r.part, result(r.items), a.base, { rollback });
+      pending.rollback = rollback;
+      return k;
     },
     'flash.run': async a => {
       const p = pending; pending = null;
       if (!p || p.id !== a.checkId) throw 'check-expired';
       const ev = (l, ms) => new Promise(r => setTimeout(() => { window.fbsEvent('progress', { line: l }); r(); }, ms));
       await ev('check ok ' + p.partition, 300);
-      await ev('backup ' + p.partition, 400);
-      await ev('backup ok /sdcard/FastbootStudio/Backups/23078PND5G_a1b2c3d4_20261018-101544', 900);
+      // Putting back the copy the last job made: no backup over the changed partition.
+      const rollback = p.rollback, backup = rollback ? null : '23078PND5G_a1b2c3d4_20261018-101544';
+      if (!rollback) { await ev('backup ' + p.partition, 400); await ev('backup ok /sdcard/FastbootStudio/Backups/' + backup, 900); made(backup, 'before-flash', [p.partition]); }
       await ev('write ' + p.partition + ' 8388608 bytes', 300);
       if (q.get('hold') === 'write') await new Promise(() => {});
-      if (q.get('ffail') === '1') {
+      if (q.get('ffail') === '1' && !rollback) {
         await ev('written ' + p.partition, 300); await ev('verify ' + p.partition, 100); await ev('error: verify-failed: no hash', 300);
-        return { partition: p.partition, written: true, touched: true, verified: false, error: 'verify-failed: no hash', backup: '23078PND5G_a1b2c3d4_20261018-101544', sha256: p.check.sha256 };
+        return { partition: p.partition, written: true, touched: true, verified: false, error: 'verify-failed: no hash', backup, sha256: p.check.sha256 };
       }
       await ev('written ' + p.partition, 600);
       await ev('verify ' + p.partition, 100);
       await ev('verify ok ' + p.check.sha256, 1200);
       await ev('done ' + p.partition, 200);
-      return { partition: p.partition, written: true, verified: true, backup: '23078PND5G_a1b2c3d4_20261018-101544', sha256: p.check.sha256 };
+      return { partition: p.partition, written: true, verified: true, backup, sha256: p.check.sha256, rollback: !!rollback };
     },
     'kernel.check': a => {
       const name = picks[(pickIndex - 1 + picks.length) % picks.length];
@@ -120,7 +130,7 @@
       const lines = ['backup boot_a', 'backup init_boot_a', 'backup ok /sdcard/FastbootStudio/Backups/23078PND5G_a1b2c3d4_20261018-102101', 'install Kernel-corot-v4.2-AK3.zip',
         'AnyKernel3 by osm0sis @ xda-developers', 'Kernel corot v4.2 by dev', 'Checking device...', 'corot', 'Installing...', 'Done!', 'done boot_a changed'];
       for (const l of lines) await new Promise(r => setTimeout(() => { window.fbsEvent('progress', { line: l }); r(); }, 250));
-      return { installed: true, changed: true, backup: '23078PND5G_a1b2c3d4_20261018-102101' };
+      return { installed: true, changed: true, backup: made('23078PND5G_a1b2c3d4_20261018-102101', 'before-flash', ['boot_a', 'init_boot_a']) };
     },
     'companion.find': () => root ? { installed: true, version: 'v2.5.1', enabled: true, usable: true } : { installed: false },
     'companion.backup': async a => {
@@ -166,12 +176,17 @@
     'preflight': a => {
       const pf = q.get('pf');
       // Like the app: once it has passed it is not shown again; a failure always shows it.
-      if (!pf || (preflightSkip && pf !== 'fail')) return { needed: false };
+      if (!pf || (preflightSkip && pf !== 'fail' && !(pf === 'drain' && rollbackOf !== null))) return { needed: false };
       const otg = a.kind === 'otg' || a.kind === 'sideload';
-      const items = [{ code: 'battery', level: pf === 'fail' ? 'fail' : 'pass', values: pf === 'fail' ? ['low', '31', '50', 'on-battery'] : ['ok', '82', '50', 'charging'] }].concat(otg
+      // pf=drain: the battery runs under the minimum during the first write job.
+      const low = pf === 'fail' || (pf === 'drain' && rollbackOf !== null);
+      const items = [{ code: 'battery', level: low ? 'fail' : 'pass', values: low ? ['low', '31', '50', 'on-battery'] : ['ok', '82', '50', 'charging'] }].concat(otg
         ? [{ code: 'otg-serial', level: a.kind === 'sideload' ? 'warn' : 'pass', values: a.kind === 'sideload' ? ['none'] : ['ok', '9f8e7d6c'] }].concat(a.kind === 'otg' ? [{ code: 'otg-bootloader', level: pf === 'pass' ? 'pass' : 'warn', values: [pf === 'pass' ? 'unlocked' : 'locked'] }] : [])
-        : [{ code: 'root', level: 'pass', values: ['ok'] }, { code: 'bootloader', level: pf === 'pass' ? 'pass' : 'warn', values: [pf === 'pass' ? 'unlocked' : 'unknown'] },
-          { code: 'backup', level: 'pass', values: [pf === 'pass' ? 'today' : 'automatic'] }, { code: 'space', level: 'pass', values: ['ok', '8388608', '48318382080'] }]);
+        : [{ code: 'root', level: 'pass', values: ['ok'] }, { code: 'bootloader', level: pf === 'pass' ? 'pass' : 'warn', values: [pf === 'pass' ? 'unlocked' : 'unknown'] }].concat(a.kind === 'rollback'
+          ? [{ code: 'backup', level: 'pass', values: ['rollback'] }]
+          : [{ code: 'backup', level: 'pass', values: [pf === 'pass' ? 'today' : 'automatic'] }, { code: 'space', level: 'pass', values: ['ok', '8388608', '48318382080'] }]));
+      // Putting back the copy the last job made: a low battery is a warning to accept, not a refusal.
+      if (a.kind === 'rollback' && items[0].level === 'fail') items[0].level = 'warn';
       return { needed: true, blocked: items.some(i => i.level === 'fail'), allPass: items.every(i => i.level === 'pass'), items };
     },
     'preflight.ack': () => { preflightSkip = true; return null; },
@@ -188,28 +203,34 @@
           bytes: ok ? size(f.name) : null, check: ok ? { verdict: /^boot/.test(f.name) ? 'notice' : 'ok', canFlash: true, items: [] } : null };
       }).concat(a.name.includes('20261015') ? [{ file: 'modem_a.img', partition: 'modem_a', state: 'skipped', reason: 'not-allowed', bytes: null, check: null }] : []);
       items.sort((x, y) => (x.state === 'skipped') - (y.state === 'skipped'));
-      return { planId: restorePlan.id, name: a.name, serial: 'a1b2c3d4', model: '23078PND5G', slot: '_a', items, backupFirst: settings.backupFirst, free: 48318382080 };
+      const rollback = a.name === rollbackOf;
+      restorePlan.rollback = rollback;
+      return { planId: restorePlan.id, name: a.name, serial: 'a1b2c3d4', model: '23078PND5G', slot: '_a', items, backupFirst: settings.backupFirst && !rollback, rollback, free: 48318382080 };
     },
     'restore.run': async a => {
       if (!restorePlan || restorePlan.id !== a.planId) throw 'check-expired';
+      const rollback = restorePlan.rollback;
       restorePlan = null;
       const ev = (l, ms) => new Promise(r => setTimeout(() => { window.fbsEvent('progress', { line: l }); r(); }, ms));
-      const parts = a.files.map(f => f.replace(/\.img$/, '')), backup = '23078PND5G_a1b2c3d4_20261126-101544', written = [];
-      for (const p of parts) await ev('backup ' + p, 120);
-      await ev('backup ok /sdcard/FastbootStudio/Backups/' + backup, 300);
+      const parts = a.files.map(f => f.replace(/\.img$/, '')), backup = rollback ? null : '23078PND5G_a1b2c3d4_20261126-101544', written = [];
+      if (!rollback) {
+        for (const p of parts) await ev('backup ' + p, 120);
+        await ev('backup ok /sdcard/FastbootStudio/Backups/' + backup, 300);
+        made(backup, 'before-restore', parts);
+      }
       for (let n = 0; n < parts.length; n++) {
         const p = parts[n];
         await ev('restore ' + (n + 1) + '/' + parts.length + ' ' + p, 150);
         await ev('write ' + p + ' 8388608 bytes', 200);
         if (q.get('hold') === 'restore' && n === 1) await new Promise(() => {});
-        if (q.get('rfail') === '1' && n === 1) {
+        if (q.get('rfail') === '1' && n === 1 && !rollback) {
           await ev('error: verify-failed: no hash', 200);
           return { written, failed: p, notWritten: parts.slice(n + 1), error: 'verify-failed: no hash', backup, name: a.name };
         }
         await ev('written ' + p, 250); await ev('verify ok ' + sha(p), 250); await ev('done ' + p, 100);
         written.push(p);
       }
-      return { written, failed: null, notWritten: [], error: null, backup, name: a.name };
+      return { written, failed: null, notWritten: [], error: null, backup, name: a.name, rollback: !!rollback };
     },
     'backup.export': a => new Promise(r => setTimeout(() => r({ saved: true, files: backups.find(b => b.name === a.name).files.length }), q.get('hold') === 'export' ? 1e9 : 1200)),
     'logs.export': () => ({ saved: true }),
