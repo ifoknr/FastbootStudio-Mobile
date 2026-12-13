@@ -77,6 +77,8 @@ header .back { width: 40px; height: 40px; border-radius: 999px; display: grid; p
 button.chip { min-height: 32px; padding: 0 12px; }
 
 main { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 6px 16px 92px; display: flex; flex-direction: column; gap: 12px; }
+/* The quick-action pill floats above the tabs: the end of the page scrolls clear of it. */
+main.withqa { padding-bottom: 148px; }
 main > * { flex: none; }
 
 /* Cards */
@@ -135,7 +137,7 @@ main > * { flex: none; }
 /* Liquid Tabs: a floating matte bar, one mint pill under the open tab */
 nav.ltabs { position: absolute; inset-inline: 12px; bottom: 12px; z-index: 4; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); padding: 4px; border-radius: 999px; background: var(--glass); box-shadow: inset 0 0 0 1px var(--glassline), 0 8px 24px rgba(0,0,0,.25); }
 nav.ltabs .ind { position: absolute; top: 4px; bottom: 4px; inset-inline-start: calc(4px + (100% - 8px) * var(--i) / var(--n)); inset-inline-end: calc(4px + (100% - 8px) * (var(--n) - 1 - var(--i)) / var(--n)); border-radius: 999px; background: var(--accent); }
-nav.ltabs button { position: relative; z-index: 1; min-height: 44px; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 2px 4px; border-radius: 999px; font-size: calc(10.5px * var(--k)); font-weight: 500; color: var(--dim); transition: color 200ms ease; }
+nav.ltabs button { position: relative; z-index: 1; min-height: 44px; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 2px 2px; border-radius: 999px; font-size: min(calc(10.5px * var(--k)), 3.3vw); font-weight: 500; color: var(--dim); transition: color 200ms ease; }
 nav.ltabs button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
 nav.ltabs button.on { color: var(--ink); font-weight: 700; }
 nav.ltabs svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }

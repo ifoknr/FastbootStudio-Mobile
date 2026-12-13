@@ -243,7 +243,7 @@ P.device = () => {
   const hasStorage = typeof p.storageUsed === 'number';
   const dials = p.battery < 0 && !hasStorage ? '' : `<div class="card"><h2>${hasStorage ? t('البطارية والمساحة', 'Battery and storage') : t('البطارية', 'Battery')}</h2><div class="dials">
     ${p.battery >= 0 ? dial('batt', p.battery, t('البطارية', 'Battery'), '%') : ''}${hasStorage ? dial('store', p.storageUsed, t('المساحة', 'Storage'), '%') : `<div class="dialside"><span class="note">${t('أقل بطارية للتفليش', 'Lowest battery to flash')}</span><b class="ltr">${st.s.minBattery}%</b><span class="chip ${battOk ? 'ok' : 'bad'}">${battOk ? t('جاهز', 'Ready') : t('اشحن أول', 'Charge first')}</span></div>`}</div>${hasStorage && p.storageTotal > 0 ? `<div class="note" style="text-align:center;margin-top:6px">${M.phoneSpace(p.storageFree, p.storageTotal)}</div>` : ''}</div>`;
-  return top + `<main>${stoppedBanner()}${updateBanner()}${tiles}${dials}${device}
+  return top + `<main class="withqa">${stoppedBanner()}${updateBanner()}${tiles}${dials}${device}
     <div class="card"><h2>${t('الكيرنل والحماية', 'Kernel and security')} ${p.avb ? chip(avbKind, 'AVB ' + esc(p.avb)) : ''}</h2>
     ${rows([[t('الكيرنل', 'Kernel'), esc(p.kernel)], p.kmi ? ['KMI', esc(p.kmi)] : null, [t('البوت لودر', 'Bootloader'), unlocked, A],
       p.selinux ? ['SELinux', esc(p.selinux)] : null, [t('الروت', 'Root'), esc(p.rootManager || t('متاح', 'Granted')), !p.rootManager && A]])}</div>
