@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.png" alt="Fastboot Studio Mobile — فلّش بأمان من الجوال نفسه" width="100%">
+  <img src="docs/banner-ar.png" alt="Fastboot Studio Mobile — فلّش بأمان من الجوال نفسه" width="100%">
 </p>
 
 <div dir="rtl">
