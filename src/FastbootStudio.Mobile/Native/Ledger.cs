@@ -14,7 +14,8 @@ namespace FastbootStudio.Mobile.Native
     public sealed class Ledger
     {
         readonly string path;
-        readonly object gate = new object();
+        // One for every Ledger: the activity (and its bridge) can be made again while a job made by an older one records.
+        static readonly object gate = new object();
 
         public Ledger(string filesDir)
         {
