@@ -928,8 +928,23 @@ namespace FastbootStudio.Mobile.Native
         JsonNode RestorePlan(JsonObject a)
         {
             RequireRoot();
-            if (busy.CurrentCount == 0)
+            // Copying and checking every image takes a while: no write meanwhile, and the notification keeps the app alive.
+            if (!busy.Wait(0))
                 throw new BridgeError("busy");
+            JobService.Begin(activity, "plan", null, settings.Lang);
+            try
+            {
+                return MakePlan(a);
+            }
+            finally
+            {
+                JobService.End();
+                busy.Release();
+            }
+        }
+
+        JsonNode MakePlan(JsonObject a)
+        {
             string name = Json.Str(a, "name");
             if (!BackupListing.IsName(name))
                 throw new BridgeError("not-allowed");
@@ -1034,6 +1049,8 @@ namespace FastbootStudio.Mobile.Native
                 return new JsonObject { ["saved"] = false };
             if (!busy.Wait(0))
                 throw new BridgeError("busy");
+            // Several GB can take minutes: the notification keeps the app alive if the person leaves it.
+            JobService.Begin(activity, "export", null, settings.Lang);
             try
             {
                 bool written;
@@ -1060,6 +1077,7 @@ namespace FastbootStudio.Mobile.Native
             }
             finally
             {
+                JobService.End();
                 busy.Release();
             }
         }
@@ -1090,6 +1108,7 @@ namespace FastbootStudio.Mobile.Native
             if (!busy.Wait(0))
                 throw new BridgeError("busy");
             string file = name + ".tar", path = Path.Combine(ExportFolder.Clear(ExportProvider.Folder(activity)), file);
+            JobService.Begin(activity, "share", null, settings.Lang);
             try
             {
                 long? free = phone.Flasher.FreeBytes(activity.CacheDir.AbsolutePath);
@@ -1121,6 +1140,7 @@ namespace FastbootStudio.Mobile.Native
             }
             finally
             {
+                JobService.End();
                 busy.Release();
             }
         }

@@ -35,6 +35,9 @@ namespace FastbootStudio.Mobile.Native
         static string title = "", step = "";
         static PowerManager.WakeLock awake;
 
+        // How long the processor is kept on from the last step: a job that keeps going keeps it, a job stuck for this long does not.
+        const long Hold = 30 * 60 * 1000L;
+
         // ---------------------------------------------------------------- called by the job
 
         /// <summary>A job starts. <paramref name="kind"/> is "image", "kernel", "backup" or "otg".</summary>
@@ -72,6 +75,9 @@ namespace FastbootStudio.Mobile.Native
                 JobService s;
                 lock (gate)
                 {
+                    // Each step of a job still running keeps the processor on for another half hour.
+                    if (wanted && awake != null && awake.IsHeld)
+                        awake.Acquire(Hold);
                     if (text == null || text == step || !wanted)
                         return;
                     step = text;
@@ -170,7 +176,7 @@ namespace FastbootStudio.Mobile.Native
         /// <summary>
         /// The processor stays on while the job runs, also with the screen off or the app left
         /// (the screen itself is only kept on while the page shows). Released at the end, and
-        /// by itself after half an hour whatever happens.
+        /// by itself half an hour after the last step, whatever happens.
         /// </summary>
         void KeepAwake(bool on)
         {
@@ -183,7 +189,7 @@ namespace FastbootStudio.Mobile.Native
                         PowerManager power = (PowerManager)GetSystemService(PowerService);
                         awake = power?.NewWakeLock(WakeLockFlags.Partial, "FastbootStudio:job");
                         awake?.SetReferenceCounted(false);
-                        awake?.Acquire(30 * 60 * 1000L);
+                        awake?.Acquire(Hold);
                     }
                     else if (!on && awake != null)
                     {
@@ -258,6 +264,9 @@ namespace FastbootStudio.Mobile.Native
                 case "restore": return T(a, "يرجّع نسخة احتياطية", "Restoring a backup");
                 case "sideload": return T(a, "يرسل ملف للريكفري", "Sending a package to recovery");
                 case "otg": return T(a, "يفلّش" + p + " على الجوال الموصول", "Flashing" + p + " on the connected phone");
+                case "export": return T(a, "يحفظ النسخة ملف واحد", "Saving the backup as one file");
+                case "share": return T(a, "يجهّز النسخة للمشاركة", "Getting the backup ready to share");
+                case "plan": return T(a, "يتحقق من صور النسخة", "Checking the backup's images");
                 default: return "Fastboot Studio";
             }
         }
