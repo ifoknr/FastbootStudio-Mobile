@@ -85,6 +85,22 @@ namespace FastbootStudio.Mobile.Core
         /// <summary>Why the last <see cref="Backup"/> returned null, when it is known: "no-space".</summary>
         public string BackupError { get; private set; }
 
+        /// <summary>
+        /// The SHA-256s of the last backup this flasher made ("init_boot_a.img" to its hash), as
+        /// computed while making it: not read back from the shared storage, where another app
+        /// could have changed them since.
+        /// </summary>
+        public IReadOnlyDictionary<string, string> LastBackupSums { get; private set; }
+
+        /// <summary>Called with the folder and its SHA-256s as soon as a backup is complete and on the medium, before anything is written.</summary>
+        public Action<string, IReadOnlyDictionary<string, string>> BackupMade { get; set; }
+
+        /// <summary>
+        /// Written data to the medium, then the clean pages dropped: a read after it comes from
+        /// the storage, not from memory. Without the rights for it (a test) only the sync happens.
+        /// </summary>
+        internal const string DropCaches = "sync; { echo 1 > /proc/sys/vm/drop_caches; } 2>/dev/null; ";
+
         /// <summary>The bytes a backup of these partitions takes, or null when a size cannot be read.</summary>
         public long? BackupBytes(IEnumerable<string> partitions)
         {
@@ -189,7 +205,9 @@ namespace FastbootStudio.Mobile.Core
             if (readBack)
             {
                 Step("verify " + partition);
-                ShellResult back = shell.Run("head -c " + length.ToString(CultureInfo.InvariantCulture) + " " + Sh.Q(device) + " | sha256sum");
+                // From the medium, not from what the kernel still holds in memory of the write.
+                ShellResult back = shell.Run(DropCaches + "blockdev --flushbufs " + Sh.Q(device) + " 2>/dev/null; head -c "
+                    + length.ToString(CultureInfo.InvariantCulture) + " " + Sh.Q(device) + " | sha256sum");
                 string got = Sh.Sha(back.Output);
                 if (got != sha)
                     return Fail("verify-failed: " + (got ?? "no hash"));
@@ -208,6 +226,7 @@ namespace FastbootStudio.Mobile.Core
         public string Backup(IEnumerable<string> partitions, PhoneIdentity phone, string set, Action<string> progress = null)
         {
             BackupError = null;
+            LastBackupSums = null;
             List<string> names = Partitions();
             string model = Safe(phone?.Model ?? "device"), serial = Safe(phone?.Serial ?? "unknown");
             DateTime stamp = now();
@@ -237,14 +256,16 @@ namespace FastbootStudio.Mobile.Core
             }
 
             List<string> sums = new List<string>(), table = new List<string>();
+            Dictionary<string, string> computed = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (string partition in partitions)
             {
                 if (!Sh.IsPartitionName(partition) || !names.Contains(partition))
                     continue;
                 string image = partial + "/" + partition + ".img";
                 progress?.Invoke("backup " + partition);
-                ShellResult copy = shell.Run("dd if=" + Sh.Q(byName + "/" + partition) + " of=" + Sh.Q(image) + " bs=4194304");
-                string sha = copy.Ok ? Sh.Sha(shell.Run("sha256sum " + Sh.Q(image)).Output) : null;
+                // fsync: the copy is on the medium before its hash is taken, and so before the partition is overwritten.
+                ShellResult copy = shell.Run("dd if=" + Sh.Q(byName + "/" + partition) + " of=" + Sh.Q(image) + " bs=4194304 conv=fsync");
+                string sha = copy.Ok ? Sh.Sha(shell.Run(DropCaches + "sha256sum " + Sh.Q(image)).Output) : null;
                 ShellResult bytes = shell.Run("stat -c %s " + Sh.Q(image));
                 if (sha == null || !bytes.Ok)
                 {
@@ -252,6 +273,7 @@ namespace FastbootStudio.Mobile.Core
                     return null;
                 }
                 sums.Add(sha + "  " + partition + ".img");
+                computed[partition + ".img"] = sha;
                 table.Add(partition + "\t" + bytes.Output.Trim() + "\t" + sha);
             }
             if (sums.Count == 0)
@@ -266,12 +288,16 @@ namespace FastbootStudio.Mobile.Core
                 + "\nmode\tmobile\nset\t" + set + "\nsource\t" + byName + "\n\npartition\tbytes\tsha256\n" + string.Join("\n", table) + "\n";
             ShellResult written = shell.Run("printf '%s' " + Sh.Q(string.Join("\n", sums) + "\n") + " > " + Sh.Q(partial + "/SHA256SUMS")
                 + " && printf '%s' " + Sh.Q(info) + " > " + Sh.Q(partial + "/backup-info.txt")
-                + " && [ ! -e " + Sh.Q(final) + " ] && mv " + Sh.Q(partial) + " " + Sh.Q(final));
+                + " && [ ! -e " + Sh.Q(final) + " ] && mv " + Sh.Q(partial) + " " + Sh.Q(final)
+                // The lists and the rename are on the medium too before the write that follows.
+                + " && sync");
             if (!written.Ok)
             {
                 shell.Run("rm -rf " + Sh.Q(partial));
                 return null;
             }
+            LastBackupSums = computed;
+            BackupMade?.Invoke(final, computed);
             progress?.Invoke("backup ok " + final);
             return final;
         }

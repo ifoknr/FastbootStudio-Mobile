@@ -165,7 +165,7 @@ namespace FastbootStudio.Mobile.Core.Tests
             using FilePhone phone = new FilePhone(("vbmeta_a", 16384));
             using Samples s = new Samples();
             string vbmeta = s.File("vbmeta.img", Samples.Vbmeta());
-            phone.Override = script => script.StartsWith("head -c") ? new ShellResult(0, new string('0', 64) + "  -\n", "") : null;
+            phone.Override = script => script.Contains("head -c") ? new ShellResult(0, new string('0', 64) + "  -\n", "") : null;
             FlashOutcome outcome = phone.Flasher().Flash(vbmeta, "vbmeta_a", Checked(vbmeta, "vbmeta_a", 16384), new Consent { TypedName = "vbmeta" }, Samples.Phone);
             Assert.True(outcome.Written);
             Assert.False(outcome.Verified);
@@ -193,7 +193,7 @@ namespace FastbootStudio.Mobile.Core.Tests
             using FilePhone phone = new FilePhone(("vbmeta_a", 16384));
             using Samples s = new Samples();
             string vbmeta = s.File("vbmeta.img", Samples.Vbmeta());
-            phone.Override = script => script.StartsWith("sha256sum") ? new ShellResult(1, "", "no space") : null;
+            phone.Override = script => script.Contains("sha256sum '") ? new ShellResult(1, "", "no space") : null;
             FlashOutcome outcome = phone.Flasher().Flash(vbmeta, "vbmeta_a", Checked(vbmeta, "vbmeta_a", 16384), new Consent { TypedName = "vbmeta" }, Samples.Phone);
             Assert.Equal("backup-failed", outcome.Error);
             Assert.False(outcome.Written);
@@ -207,7 +207,7 @@ namespace FastbootStudio.Mobile.Core.Tests
             using FilePhone phone = new FilePhone(("vbmeta_a", 16384));
             using Samples s = new Samples();
             string vbmeta = s.File("vbmeta.img", Samples.Vbmeta());
-            phone.Override = script => script.StartsWith("head -c") ? new ShellResult(0, new string('0', 64) + "  -\n", "") : null;
+            phone.Override = script => script.Contains("head -c") ? new ShellResult(0, new string('0', 64) + "  -\n", "") : null;
             FlashOutcome failed = phone.Flasher().Flash(vbmeta, "vbmeta_a", Checked(vbmeta, "vbmeta_a", 16384), new Consent { TypedName = "vbmeta" }, Samples.Phone);
             // The write is over and the read-back is what failed: the page marks that step, not the write.
             Assert.Contains("written vbmeta_a", failed.Log);
@@ -217,6 +217,57 @@ namespace FastbootStudio.Mobile.Core.Tests
             phone.Override = script => script.StartsWith("dd if=") && script.Contains("conv=notrunc") ? new ShellResult(1, "", "I/O error") : null;
             FlashOutcome unwritten = phone.Flasher().Flash(vbmeta, "vbmeta_a", Checked(vbmeta, "vbmeta_a", 16384), new Consent { TypedName = "vbmeta" }, Samples.Phone, backupFirst: false);
             Assert.DoesNotContain(unwritten.Log, l => l.StartsWith("written "));
+        }
+
+        [Fact]
+        public void The_backup_is_on_the_medium_before_the_write_and_the_read_back_comes_from_it()
+        {
+            using FilePhone phone = new FilePhone(("vbmeta_a", 16384));
+            using Samples s = new Samples();
+            string vbmeta = s.File("vbmeta.img", Samples.Vbmeta());
+            RootFlasher flasher = phone.Flasher();
+            string made = null;
+            IReadOnlyDictionary<string, string> told = null;
+            int writeAt = -1, madeAt = -1;
+            flasher.BackupMade = (folder, sums) => { made = folder; told = sums; madeAt = phone.Scripts.Count; };
+            FlashOutcome outcome = flasher.Flash(vbmeta, "vbmeta_a", Checked(vbmeta, "vbmeta_a", 16384), new Consent { TypedName = "vbmeta" }, Samples.Phone);
+            Assert.Null(outcome.Error);
+            writeAt = phone.Scripts.FindIndex(x => x.Contains("conv=notrunc"));
+
+            // The image is copied with fsync, hashed after the caches are dropped, and the folder synced after its rename.
+            string copy = phone.Scripts.Single(x => x.StartsWith("dd if=") && x.Contains(".partial-"));
+            Assert.Contains("conv=fsync", copy);
+            Assert.Contains(phone.Scripts, x => x.Contains("drop_caches") && x.Contains("sha256sum '"));
+            string rename = phone.Scripts.Single(x => x.Contains(" mv "));
+            Assert.EndsWith("&& sync", rename);
+            Assert.True(phone.Scripts.IndexOf(rename) < writeAt);
+
+            // The SHA-256s handed on are the ones computed, and they are told before the write starts.
+            Assert.Equal(outcome.BackupFolder, made);
+            Assert.True(madeAt <= writeAt);
+            Assert.Equal(Sha256Sums.HashFile(Path.Combine(outcome.BackupFolder, "vbmeta_a.img")), told["vbmeta_a.img"]);
+            Assert.Same(told, flasher.LastBackupSums);
+
+            // The read-back drops the caches and flushes the device's buffers first.
+            string verify = phone.Scripts.Single(x => x.Contains("head -c"));
+            Assert.True(verify.IndexOf("drop_caches", StringComparison.Ordinal) < verify.IndexOf("head -c", StringComparison.Ordinal));
+            Assert.Contains("blockdev --flushbufs", verify);
+        }
+
+        [Fact]
+        public void The_hashes_recorded_are_the_computed_ones_even_when_SHA256SUMS_is_changed_afterwards()
+        {
+            using FilePhone phone = new FilePhone(("dtbo_a", 8192));
+            RootFlasher flasher = phone.Flasher();
+            string folder = flasher.Backup(new[] { "dtbo_a" }, Samples.Phone, "boot");
+            string computed = flasher.LastBackupSums["dtbo_a.img"];
+            File.WriteAllText(Path.Combine(folder, "SHA256SUMS"), new string('a', 64) + "  dtbo_a.img\n");
+            Assert.Equal(Sha256Sums.HashFile(Path.Combine(folder, "dtbo_a.img")), computed);
+            Assert.NotEqual(BackupFolder.Read(folder).Sums["dtbo_a.img"], computed);
+            // A failed backup leaves nothing to record.
+            phone.Override = script => script.Contains("sha256sum '") ? new ShellResult(1, "", "I/O error") : null;
+            Assert.Null(flasher.Backup(new[] { "dtbo_a" }, Samples.Phone, "boot"));
+            Assert.Null(flasher.LastBackupSums);
         }
 
         [Fact]
