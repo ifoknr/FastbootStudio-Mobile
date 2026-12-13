@@ -62,6 +62,18 @@ const svg = k => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
 // ---------------------------------------------------------------- state
 
 const ALLOWED = ['boot', 'init_boot', 'vendor_boot', 'dtbo', 'vbmeta', 'vbmeta_system', 'recovery'];
+// The partition a file's name names, as a whole word (FlashTargets.NamedIn): "init_boot.img" is
+// init_boot, "bootloader.img" is none. Longest first; vendor_kernel_boot so it is not read as boot.
+const namedIn = name => ALLOWED.concat('vendor_kernel_boot').sort((a, b) => b.length - a.length)
+  .find(b => new RegExp(`(?<![a-z])${b}(?![a-z])`).test((name || '').toLowerCase())) || null;
+// The partition chosen for a picked file: the one its name names when the phone has it; a patched
+// boot image without a name goes to init_boot or boot; otherwise none, for the person to choose.
+function guessBase(name, targets, namedOnly) {
+  const have = targets || [], named = namedIn(name);
+  if (named) return have.includes(named) ? named : null;
+  if (!namedOnly && /magisk|kernelsu|apatch|patched/i.test(name || '')) return have.includes('init_boot') ? 'init_boot' : 'boot';
+  return null;
+}
 const st = {
   ready: false, s: { theme: 'auto', lang: 'ar', dev: false, backupFirst: true, readBack: true, minBattery: 50 },
   systemDark: true, version: '1.3.0', backupRoot: '/sdcard/FastbootStudio/Backups',
@@ -1084,9 +1096,8 @@ const actions = {
     st.k = null;
     st.f.src = { type: 'file', token: r.token, name: r.name, size: r.size };
     st.f.expected = '';
-    const guess = ALLOWED.slice().sort((a, b) => b.length - a.length).find(b => r.name.toLowerCase().includes(b));
-    if (guess && (st.phone.targets || []).includes(guess) && !st.f.base) st.f.base = guess;
-    if (/magisk|kernelsu|apatch|patched/i.test(r.name) && !st.f.base) st.f.base = (st.phone.targets || []).includes('init_boot') ? 'init_boot' : 'boot';
+    // Guessed again from every file picked, so the partition of the file before is never kept by mistake.
+    st.f.base = guessBase(r.name, st.phone.targets);
     checkImage();
   },
   useBackup: el => {
@@ -1272,8 +1283,7 @@ const actions = {
     if (!r) return;
     if (r.zip) { st.sheet = { type: 'message', kind: 'info', color: 'notice', html: M.otgZip() }; render(); return; }
     st.o.folder = null; st.o.src = { type: 'file', token: r.token, name: r.name, size: r.size }; st.o.expected = '';
-    const guess = ALLOWED.slice().sort((a, b) => b.length - a.length).find(b => r.name.toLowerCase().includes(b));
-    if (guess && (st.o.phone.targets || []).includes(guess) && !st.o.base) st.o.base = guess;
+    st.o.base = guessBase(r.name, st.o.phone.targets, true);
     checkOtg();
   },
   otgFile: el => {

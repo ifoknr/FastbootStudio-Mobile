@@ -85,6 +85,10 @@ namespace FastbootStudio.Mobile.Core
             result.Sha256 = Sha256Sums.HashFile(path);
             AddExpected(result, expectedSha256);
             result.Add(CheckLevel.Warn, CheckCode.NoFingerprint, Path.GetFileName(path));
+            // "init_boot.img" picked while boot was still chosen from the file before: said plainly, beside the name to type.
+            string named = FlashTargets.NamedIn(Path.GetFileName(path)), target = FlashTargets.BaseName(partition);
+            if (named != null && named != target)
+                result.Add(CheckLevel.Warn, CheckCode.NamedForOtherPartition, named, target);
             CheckContent(result, path, partition, partitionBytes, phone);
             return result;
         }

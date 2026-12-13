@@ -21,6 +21,24 @@ namespace FastbootStudio.Mobile.Core
             return baseName != null && Allowed.Contains(baseName, StringComparer.Ordinal);
         }
 
+        // Longest first, so "init_boot.img" names init_boot and not boot; vendor_kernel_boot is
+        // there so "vendor_kernel_boot.img" names it (a partition the app does not write), not boot.
+        static readonly string[] Named = Allowed.Concat(new[] { "vendor_kernel_boot" }).OrderByDescending(n => n.Length).ToArray();
+
+        /// <summary>
+        /// The partition a file's name names ("magisk_patched_init_boot.img" is init_boot,
+        /// "boot_a.img" is boot), as a whole word between other characters than letters; null
+        /// when it names none. May be a partition the app does not write.
+        /// </summary>
+        public static string NamedIn(string fileName)
+        {
+            string name = (fileName ?? "").ToLowerInvariant();
+            foreach (string n in Named)
+                if (System.Text.RegularExpressions.Regex.IsMatch(name, "(?<![a-z])" + n + "(?![a-z])"))
+                    return n;
+            return null;
+        }
+
         /// <summary>"init_boot_a" is "init_boot"; a name without a slot is returned as it is.</summary>
         public static string BaseName(string partition)
         {

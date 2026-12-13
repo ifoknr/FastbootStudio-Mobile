@@ -72,6 +72,9 @@ namespace FastbootStudio.Mobile.Core
         /// was added to the folder (and to SHA256SUMS) afterwards.
         /// </summary>
         NotRecorded,
+
+        /// <summary>The file's name names another partition than the one it would be written to ("init_boot.img" for boot).</summary>
+        NamedForOtherPartition,
     }
 
     public sealed class CheckItem

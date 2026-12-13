@@ -196,6 +196,8 @@ function checkText(item, ctx) {
       t('الصورة و SHA256SUMS اتعدّلوا الاثنين، والسجل الخاص بالتطبيق ما يطابق. ممكن تطبيق ثاني عدّلها.', 'Both the image and SHA256SUMS were changed, and the app’s own record does not match. Another app may have changed it.')];
     case 'NotRecorded': return [t('الملف مو من النسخة اللي أخذها التطبيق', 'This file is not part of the backup the app made'),
       t(`انضاف للمجلد بعدين، وسجل التطبيق الخاص ما يعرفه: ${LE(v[0])}`, `It was added to the folder later; the app’s own record does not know it: ${esc(v[0])}`)];
+    case 'NamedForOtherPartition': return [t(`اسم الملف يقول ${LE(v[0])}، مو ${LE(v[1])}`, `The file name says ${esc(v[0])}, not ${esc(v[1])}`),
+      t('تأكد إنك اخترت القسم الصحيح قبل لا تكمل', 'Make sure the right partition is chosen before going on')];
     case 'KernelSame': return [t('نفس إصدار كيرنل جوالك', 'The same kernel version as your phone'), LE(v[0])];
     case 'KernelVersionDiffers': return [t('إصدار الكيرنل مختلف (عادي)', 'Different kernel version (normal)'), L(`${esc(v[1])} → ${esc(v[0])}`)];
     case 'NotAnyKernel': return [t('مو ملف AnyKernel3', 'Not an AnyKernel3 zip'), t('ما فيه anykernel.sh أو update-binary', 'No anykernel.sh or update-binary inside')];

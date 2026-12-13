@@ -141,6 +141,41 @@ namespace FastbootStudio.Mobile.Core.Tests
             Assert.True(r.Has(CheckCode.NoFingerprint));
         }
 
+        [Theory]
+        [InlineData("init_boot.img", "init_boot")]
+        [InlineData("magisk_patched-28100_init_boot_a.img", "init_boot")]
+        [InlineData("boot_a.img", "boot")]
+        [InlineData("patched_boot.img", "boot")]
+        [InlineData("Boot.IMG", "boot")]
+        [InlineData("vendor_boot.img", "vendor_boot")]
+        [InlineData("vbmeta_system_a.img", "vbmeta_system")]
+        [InlineData("vbmeta.img", "vbmeta")]
+        [InlineData("vendor_kernel_boot.img", "vendor_kernel_boot")]
+        [InlineData("bootloader.img", null)]
+        [InlineData("reboot.img", null)]
+        [InlineData("magisk_patched-28100_Xk2.img", null)]
+        [InlineData(null, null)]
+        public void A_file_name_names_a_partition_only_as_a_whole_word(string file, string named)
+        {
+            Assert.Equal(named, FlashTargets.NamedIn(file));
+        }
+
+        [Fact]
+        public void A_file_named_for_another_partition_says_so_and_still_needs_the_name()
+        {
+            using Samples s = new Samples();
+            string image = s.File("init_boot.img", Samples.BootImage(true));
+            CheckResult boot = ImageCheck.FromFile(image, "boot_a", 16384, Samples.Phone);
+            CheckItem item = Assert.Single(boot.Items, i => i.Code == CheckCode.NamedForOtherPartition);
+            Assert.Equal(CheckLevel.Warn, item.Level);
+            Assert.Equal(new[] { "init_boot", "boot" }, item.Values);
+            Assert.NotEqual(CheckLevel.Ok, boot.Verdict);
+            Assert.False(RootFlasher.Allowed(boot, "boot_a", new Consent { NoticeAccepted = true }));
+            // Named for the partition it goes to, or for none: nothing more is said.
+            Assert.DoesNotContain(ImageCheck.FromFile(s.File("boot.img", Samples.BootImage(true)), "boot_a", 16384, Samples.Phone).Items, i => i.Code == CheckCode.NamedForOtherPartition);
+            Assert.DoesNotContain(ImageCheck.FromFile(s.File("patched.img", Samples.BootImage(true)), "boot_a", 16384, Samples.Phone).Items, i => i.Code == CheckCode.NamedForOtherPartition);
+        }
+
         [Fact]
         public void A_bootable_image_for_recovery_has_no_boot_once_advice()
         {

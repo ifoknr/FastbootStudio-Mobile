@@ -60,6 +60,9 @@
     } else {
       if (a.expected) items.push(a.expected.length === 64 ? item('ok', 'ExpectedHashMatches', [a.expected]) : item('block', 'ExpectedHashMismatch', [a.expected, sha('z')]));
       items.push(item('warn', 'NoFingerprint', [a.name || 'file.img']));
+      const named = ['vendor_kernel_boot', 'vbmeta_system', 'vendor_boot', 'init_boot', 'recovery', 'vbmeta', 'dtbo', 'boot']
+        .find(b => new RegExp(`(?<![a-z])${b}(?![a-z])`).test((a.name || '').toLowerCase()));
+      if (named && named !== a.base) items.push(item('warn', 'NamedForOtherPartition', [named, a.base]));
       items.push(item('ok', 'BootCheck', ['RootSummary', 'Magisk']));
     }
     return { part, items };
