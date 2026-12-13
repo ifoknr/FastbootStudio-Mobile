@@ -63,7 +63,7 @@ const M = {
   shareBackup: () => t('شاركها ملف واحد', 'Share as one file'),
   sharing: () => t('يجهّز الملف ويتحقق منه قبل المشاركة…', 'Making the file and checking it before sharing…'),
   exporting: () => t('يصدّر النسخة ويتحقق منها…', 'Exporting the backup and checking it…'),
-  exportDone: n => t(`انحفظت النسخة ملف واحد، و${L(n)} صور تطابقت بصماتها بعد الحفظ ✓`, `Saved as one file; ${n} images matched their SHA-256 after saving ✓`),
+  exportDone: n => t(`انحفظت النسخة ملف واحد، و${n === 1 ? 'الصورة تطابقت بصمتها' : `${L(n)} صور تطابقت بصماتها`} بعد الحفظ ✓`, `Saved as one file; ${n === 1 ? 'the image matched its' : `${n} images matched their`} SHA-256 after saving ✓`),
   exportNone: () => t('ما انحفظ شي', 'Nothing was saved'),
   supportArchive: () => t('ملف للدعم', 'Support archive'),
   supportDone: () => t('انحفظ ملف الدعم (السجل ومعلومات الجهاز، والرقم مخفي)', 'Support archive saved (the log and the device details, serial masked)'),
@@ -73,6 +73,8 @@ const M = {
   planNote: () => t('كل صورة مرّت بنفس فحص التفليش العادي. الكتابة قسم قسم مع قراءة بعد كل قسم، وتوقف عند أول خطأ.', 'Every image went through the same check as a single flash. They are written one by one, each read back, and it stops at the first failure.'),
   planBackup: (need, free) => t(`أول شي ينأخذ نسخة من الأقسام اللي بتنكتب${need != null && free != null ? `: تحتاج ${LE(mib(need))} · المتاح ${LE(mib(free))}` : ''}.`, `First, a backup of the partitions about to be overwritten is taken${need != null && free != null ? `: needs ${esc(mib(need))} · ${esc(mib(free))} free` : ''}.`),
   // Putting back the copy the last write made: it undoes that write, so no copy is taken first.
+  saveCopy: () => t('احفظ النسخة ملف', 'Save this copy'),
+  shareCopy: () => t('شارك النسخة', 'Share this copy'),
   planSlide: n => t(`اسحب لترجيع ${n === 1 ? 'قسم' : n === 2 ? 'قسمين' : n + ' أقسام'}`, `Slide to restore ${n} partition${n === 1 ? '' : 's'}`),
   sideSlide: () => t('اسحب للإرسال للريكفري', 'Slide to send to recovery'),
   rollbackNote: () => t('هذي النسخة اللي انأخذت قبل آخر كتابة، فترجيعها يلغي اللي صار. ما تنأخذ نسخة ثانية قبلها.', 'This is the copy made before the last write, so putting it back undoes it. No other copy is taken first.'),

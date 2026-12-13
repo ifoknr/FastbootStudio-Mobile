@@ -428,12 +428,20 @@ function restoreLists(o) {
     o.notWritten && o.notWritten.length ? [M.rNotWritten(), list(o.notWritten)] : null]);
 }
 
+// The copy made before the write, kept somewhere else too: saved as one file or sent through the share sheet.
+function keepCopy(name) {
+  if (!name) return '';
+  if (st.exporting === name) return `<div class="note" role="status"><span class="spin"></span> ${st.exportHow === 'share' ? M.sharing() : M.exporting()}</div>`;
+  return `<div class="row2"><button class="btn sm" data-act="bkExport" data-v="${esc(name)}" ${st.exporting ? 'disabled' : ''}>${svg('backup')}<span>${M.saveCopy()}</span></button><button class="btn sm" data-act="bkShare" data-v="${esc(name)}" ${st.exporting ? 'disabled' : ''}><span>${M.shareCopy()}</span></button></div>`;
+}
+
 function doneBody(r) {
   if (r.kind === 'restore') {
     const o = r.outcome || {}, n = (o.written || []).length;
     return `<div class="card"><div class="big-ok">${ghost('ok', 128)}<h3>${M.restoredAll(n)}</h3><div class="note">${M.restoredNote()}</div></div>
       ${restoreLists(o)}${r.backup ? rows([[t('النسخة القديمة', 'Previous copy'), esc('Backups/…' + r.backup.slice(-16))]]) : ''}</div>
       <button class="btn primary" data-act="reboot" data-v=""><span>${t('إعادة التشغيل الحين', 'Restart now')}</span></button>
+      ${keepCopy(r.backup)}
       <button class="btn sm" data-act="runClose"><span>${t('رجوع', 'Back')}</span></button>`;
   }
   if (r.kind === 'sideload')
@@ -455,6 +463,7 @@ function doneBody(r) {
       ${r.backup ? rows([[t('النسخة القديمة', 'Previous copy'), esc('Backups/…' + r.backup.slice(-16))]]) : ''}</div>
       <button class="btn primary" data-act="reboot" data-v=""><span>${t('إعادة التشغيل الحين', 'Restart now')}</span></button>
       ${r.backup ? `<button class="btn" data-act="restoreFrom" data-v="${esc(r.backup)}" data-all="*">${svg('restore')}<span>${t('رجّع النسخة القديمة', 'Put the previous copy back')}</span></button>` : ''}
+      ${keepCopy(r.backup)}
       <button class="btn sm" data-act="runClose"><span>${t('رجوع', 'Back')}</span></button>`;
   }
   const verified = r.outcome && r.outcome.verified;
@@ -463,6 +472,7 @@ function doneBody(r) {
     ${rows([[t('القسم', 'Partition'), esc(r.partition)], ['SHA-256', esc(short(r.sha256)) + (verified ? ' ✓' : '')], r.backup ? [t('النسخة القديمة', 'Previous copy'), esc('Backups/…' + r.backup.slice(-16))] : null])}</div>
     <button class="btn primary" data-act="reboot" data-v=""><span>${t('إعادة التشغيل الحين', 'Restart now')}</span></button>
     ${r.backup ? `<button class="btn" data-act="restoreFrom" data-v="${esc(r.backup)}" data-file="${esc(r.partition)}.img">${svg('restore')}<span>${t('رجّع النسخة القديمة', 'Put the previous copy back')}</span></button>` : ''}
+    ${keepCopy(r.backup)}
     <div class="note">${t('إذا الجوال ما قلع: رجّع النسخة القديمة من برنامج الويندوز، أو من جوال ثاني بقائمة OTG.', 'If the phone does not start: put the previous copy back from the Windows app, or from another phone with the OTG menu.')}</div>
     <button class="btn sm" data-act="runClose"><span>${t('رجوع', 'Back')}</span></button>`;
 }
