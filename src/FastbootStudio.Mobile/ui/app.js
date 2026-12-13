@@ -226,10 +226,11 @@ P.device = () => {
     ${tile('b', 'power', p.battery + '%', t('البطارية', 'Battery'))}${tile('m', 'device', esc(p.android || '?'), 'Android')}${tile('s', 'flash', esc((p.slot || '-').replace('_', '')), t('السلوت', 'Slot'))}
     ${tile('m', 'backup', mine.length, t('نسخ احتياطية', 'Backups'))}${tile('s', 'shield', esc(p.rootManager ? p.rootManager.split(' ')[0] : '?'), t('الروت', 'Root'))}${tile('b', 'lock', p.unlocked ? t('مفتوح', 'Open') : t('مقفل', 'Locked'), 'Bootloader')}</div>
     <div class="sect">${t('التفاصيل', 'Details')}</div>`;
-  // Battery and storage on Range Dials. The storage dial shows only when the phone reports it.
+  // Battery and storage on Range Dials. The storage dial shows only when the phone reports it; it is
+  // the internal storage of this phone (the one running the app), said so under the dials.
   const hasStorage = typeof p.storageUsed === 'number';
   const dials = p.battery < 0 && !hasStorage ? '' : `<div class="card"><h2>${hasStorage ? t('البطارية والمساحة', 'Battery and storage') : t('البطارية', 'Battery')}</h2><div class="dials">
-    ${p.battery >= 0 ? dial('batt', p.battery, t('البطارية', 'Battery'), '%') : ''}${hasStorage ? dial('store', p.storageUsed, t('المساحة', 'Storage'), '%') : `<div class="dialside"><span class="note">${t('أقل بطارية للتفليش', 'Lowest battery to flash')}</span><b class="ltr">${st.s.minBattery}%</b><span class="chip ${battOk ? 'ok' : 'bad'}">${battOk ? t('جاهز', 'Ready') : t('اشحن أول', 'Charge first')}</span></div>`}</div></div>`;
+    ${p.battery >= 0 ? dial('batt', p.battery, t('البطارية', 'Battery'), '%') : ''}${hasStorage ? dial('store', p.storageUsed, t('المساحة', 'Storage'), '%') : `<div class="dialside"><span class="note">${t('أقل بطارية للتفليش', 'Lowest battery to flash')}</span><b class="ltr">${st.s.minBattery}%</b><span class="chip ${battOk ? 'ok' : 'bad'}">${battOk ? t('جاهز', 'Ready') : t('اشحن أول', 'Charge first')}</span></div>`}</div>${hasStorage && p.storageTotal > 0 ? `<div class="note" style="text-align:center;margin-top:6px">${M.phoneSpace(p.storageFree, p.storageTotal)}</div>` : ''}</div>`;
   return top + `<main>${updateBanner()}${tiles}${dials}${device}
     <div class="card"><h2>${t('الكيرنل والحماية', 'Kernel and security')} ${p.avb ? chip(avbKind, 'AVB ' + esc(p.avb)) : ''}</h2>
     ${rows([[t('الكيرنل', 'Kernel'), esc(p.kernel)], p.kmi ? ['KMI', esc(p.kmi)] : null, [t('البوت لودر', 'Bootloader'), unlocked, A],
@@ -1063,7 +1064,15 @@ const actions = {
     else if (v === 'pickFile') { actions.tab({ dataset: { v: 'flash' } }); actions.pickFile(); }
     else actions[v]();
   },
-  sound: el => { fx.setSound(!fx.sound); flip(el); },
+  sound: async el => {
+    const on = !fx.sound;
+    fx.setSound(on);
+    const t0 = flip(el);
+    try { st.s = await call('settings.set', { key: 'sound', value: on }); } catch (e) { fail(e); }
+    fx.setSound(st.s.sound, true);
+    await settle(t0);
+    render();
+  },
 
   pickSource: () => { st.sheet = { type: 'pickBackup' }; render(); },
   pickBackup: () => { st.sheet = { type: 'pickBackup' }; render(); if (!st.backups) loadBackups(); },
@@ -1409,7 +1418,7 @@ window.fbsBack = () => {
 async function start() {
   try {
     const i = await call('init');
-    st.s = i.settings; st.systemDark = i.systemDark; st.version = i.version || st.version; st.backupRoot = i.backupRoot || st.backupRoot;
+    st.s = i.settings; fx.setSound(st.s.sound, true); st.systemDark = i.systemDark; st.version = i.version || st.version; st.backupRoot = i.backupRoot || st.backupRoot;
   } catch (e) { console.error(e); }
   await reattach();
   st.ready = true;

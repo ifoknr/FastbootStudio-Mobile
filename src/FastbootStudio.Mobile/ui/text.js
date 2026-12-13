@@ -29,6 +29,8 @@ const M = {
   logSaved: () => t('انحفظ السجل', 'Log saved'),
   logNotSaved: () => t('ما انحفظ السجل', 'The log was not saved'),
   spaceReading: () => t('يحسب المساحة…', 'Checking free space…'),
+  // The internal storage of the phone running the app (not a phone on the OTG cable).
+  phoneSpace: (free, total) => t(`ذاكرة هذا الجوال: المتاح ${LE(mib(free))} من ${LE(mib(total))}`, `This phone’s storage: ${esc(mib(free))} free of ${esc(mib(total))}`),
   spaceLine: (need, free) => t(`تحتاج ${LE(mib(need))} · المتاح ${LE(mib(free))}`, `Needs ${esc(mib(need))} · ${esc(mib(free))} free`),
   spaceBoth: (need) => t(`السلوتين: ${LE(mib(need))}`, `Both slots: ${esc(mib(need))}`),
   spaceShort: () => t('المساحة ما تكفي لهذي النسخة. فضّي مساحة وجرّب مرة ثانية.', 'Not enough free space for this backup. Free some space and try again.'),

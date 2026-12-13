@@ -47,6 +47,7 @@ namespace FastbootStudio.Mobile.Native
             }
             BatteryManager battery = (BatteryManager)context.GetSystemService(Context.BatteryService);
             int level = battery?.GetIntProperty((int)BatteryProperty.Capacity) ?? -1;
+            (long total, long free) = InternalStorage();
             string slot = Props.Slot;
             BootState boot = Props.Boot(Root, kernelArgs);
             Unlocked = boot.Unlocked;
@@ -60,12 +61,31 @@ namespace FastbootStudio.Mobile.Native
                 ["unlocked"] = boot.Unlocked, ["bootHidden"] = boot.Hidden, ["battery"] = level,
                 ["targets"] = Json.Strings(FlashTargets.Allowed.Where(b => FlashTargets.Resolve(b, slot, Partitions) != null)),
             };
+            // This phone's internal storage (the one running the app), not a phone on the OTG cable.
+            if (total > 0)
+            {
+                o["storageUsed"] = (int)Math.Round((total - free) * 100.0 / total);
+                o["storageTotal"] = total;
+                o["storageFree"] = free;
+            }
             // Kept for the support archive, with the serial cut to its last four characters.
             JsonObject masked = (JsonObject)o.DeepClone();
             string serial = Props.Serial ?? "";
             masked["serial"] = serial.Length > 4 ? new string('*', serial.Length - 4) + serial.Substring(serial.Length - 4) : serial;
             LastDetails = masked.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
             return o;
+        }
+
+        /// <summary>The size of /data and the bytes still free on it for apps; (0, 0) when it cannot be read.</summary>
+        static (long Total, long Free) InternalStorage()
+        {
+            try
+            {
+                StatFs fs = new StatFs(Android.OS.Environment.DataDirectory.AbsolutePath);
+                long total = fs.TotalBytes, free = Math.Min(fs.AvailableBytes, total);
+                return total > 0 && free >= 0 ? (total, free) : (0, 0);
+            }
+            catch (Exception) { return (0, 0); }
         }
 
         /// <summary>What the Device page last showed, as text, serial masked.</summary>

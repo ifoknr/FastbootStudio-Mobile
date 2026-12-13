@@ -9,12 +9,12 @@ const fx = (() => {
   const OUT = 'cubic-bezier(0.16,1,0.3,1)', SPRING = 'cubic-bezier(0.3,1.15,0.5,1)', EXIT = 'cubic-bezier(0.5,0,0.7,1)';
   const rm = () => RM.matches;
   const anim = (el, k, o) => { try { return el.animate(k, o); } catch (e) { return null; } };
-  const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { /* no DOM storage */ } return null; };
 
   // ---- sound. Android WebView and iOS both start audio only inside a user gesture
   // (touchend/click, not a finger's pointerdown), so the pool is unlocked on the first one and
   // every click plays through a pool of <audio> elements; WebAudio is not used.
-  let soundOn = store('fbs-sound') !== '0', unlocked = false, pool = [], pi = 0;
+  // On or off comes from the app's settings (the WebView keeps no DOM storage): see setSound.
+  let soundOn = true, unlocked = false, pool = [], pi = 0;
   const VOL = 0.55;
   function unlock() {
     if (unlocked) return;
@@ -205,6 +205,7 @@ const fx = (() => {
   return {
     pre, post, rm, OUT, SPRING,
     get sound() { return soundOn; },
-    setSound(on) { soundOn = !!on; store('fbs-sound', on ? '1' : '0'); if (on) click(); },
+    // quiet: set from the saved settings at start-up, without the click.
+    setSound(on, quiet) { soundOn = on !== false; if (soundOn && !quiet) click(); },
   };
 })();

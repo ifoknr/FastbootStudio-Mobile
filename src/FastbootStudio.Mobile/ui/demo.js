@@ -9,14 +9,14 @@
 
 (function () {
   const q = new URLSearchParams(location.search);
-  const settings = { theme: q.get('theme') || 'dark', lang: q.get('lang') || 'ar', dev: q.get('dev') === '1', backupFirst: true, readBack: true, minBattery: 50, autoUpdate: true, textSize: q.get('size') || 'm' };
+  const settings = { theme: q.get('theme') || 'dark', lang: q.get('lang') || 'ar', dev: q.get('dev') === '1', backupFirst: true, readBack: true, minBattery: 50, autoUpdate: true, textSize: q.get('size') || 'm', sound: q.get('sound') !== '0' };
   const root = q.get('root') !== '0';
   const sha = (s) => { let h = 0x811c9dc5; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return (h.toString(16).padStart(8, '0').repeat(8)); };
   const phone = {
     root, rootManager: root ? 'KernelSU 1.0.5' : null, selinux: root ? 'Enforcing' : null,
     model: '23078PND5G', name: 'Xiaomi 13T Pro', brand: 'Xiaomi', codename: 'corot', product: 'corot_global', serial: root ? 'a1b2c3d4' : null,
     android: '14', sdk: '34', patch: '2026-09-05', slot: '_a', ab: true, dynamic: true, platform: 'mt6985', abi: 'arm64-v8a',
-    vendor: 'MediaTek', kernel: '6.1.75-android14-11-g4e8c1f2a9b10', kmi: 'android14-6.1', avb: 'orange', unlocked: true, battery: 82,
+    vendor: 'MediaTek', kernel: '6.1.75-android14-11-g4e8c1f2a9b10', kmi: 'android14-6.1', avb: 'orange', unlocked: true, battery: 82, storageUsed: 64, storageTotal: 236223201280, storageFree: 85040352461,
     targets: ['boot', 'init_boot', 'vendor_boot', 'dtbo', 'vbmeta', 'vbmeta_system'],
   };
   const files = (names) => names.map(n => ({ name: n + '.img', sha256: sha(n), partition: n }));
