@@ -666,7 +666,7 @@ S.confirm = sh => {
       ${target}
       <div class="note">${t(`للمتابعة اكتب اسم القسم ${LE(typed)}:`, `To go ahead, type the partition name ${esc(typed)}:`)}</div>
       <input class="typed" data-in="typed" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(typed)}" aria-label="${t('اسم القسم', 'Partition name')}">
-      ${slide(dev ? t('اسحب للتفليش على مسؤوليتي', 'Slide to flash at my own risk') : t('اسحب للتفليش', 'Slide to flash'), t('بدأ التفليش', 'Flashing started'), go, '', true)}
+      ${slide(dev ? t('اسحب للتفليش على مسؤوليتي', 'Slide to flash at my own risk') : t('اسحب للتفليش', 'Slide to flash'), t('بدأ التفليش', 'Flashing started'), go, '', true).replace('class="slide', 'class="slide warn')}
       <button class="btn" data-act="sheetClose"><span>${t('إلغاء', 'Cancel')}</span></button>`);
   }
   if (c.verdict === 'ok') {
@@ -930,7 +930,9 @@ async function checkOtg() {
 
 function consent(el) {
   const input = root.querySelector('[data-in=typed]');
-  return { notice: !!(el && el.dataset.notice), typed: input ? input.value.trim() : null };
+  // The name captured when the slide completed (fx.js), else the box as it is now.
+  const typed = el && el.dataset.typed != null ? el.dataset.typed : input ? input.value.trim() : null;
+  return { notice: !!(el && el.dataset.notice), typed };
 }
 
 // How a job ended: its result (a result with an error in it is a failure too), or the error the call gave.

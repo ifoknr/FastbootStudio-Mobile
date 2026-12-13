@@ -153,6 +153,10 @@ const fx = (() => {
     k.setAttribute('aria-valuenow', Math.round(p * 100));
   }
   function commit(s) {
+    // The typed partition name is taken now, when the slide completes, and the box is locked:
+    // text changed during the closing animation is never what gets sent.
+    const typed = document.querySelector('[data-in=typed]');
+    if (typed) { s.dataset.typed = typed.value.trim(); typed.readOnly = true; }
     paint(s, 1, false);
     s.classList.add('done');
     const k = s.querySelector('.knob');
@@ -171,11 +175,13 @@ const fx = (() => {
   });
   document.addEventListener('pointermove', e => {
     if (!drag) return;
+    // The page drew itself again mid-drag (an event from the bridge): this slide is gone.
+    if (!drag.s.isConnected) { drag = null; return; }
     const p = Math.min(1, Math.max(0, (e.clientX - drag.x0) * sg() / drag.max));
     if (p >= 0.85) { const s = drag.s; drag = null; commit(s); return; }
     paint(drag.s, p, true);
   });
-  const up = () => { if (!drag) return; const s = drag.s; drag = null; paint(s, 0, false); };
+  const up = () => { if (!drag) return; const s = drag.s; drag = null; if (s.isConnected) paint(s, 0, false); };
   document.addEventListener('pointerup', up);
   document.addEventListener('pointercancel', up);
   document.addEventListener('keydown', e => {
@@ -185,6 +191,9 @@ const fx = (() => {
     let p = +(s.style.getPropertyValue('--p') || 0);
     if (e.key === (rtl ? 'ArrowLeft' : 'ArrowRight')) p += 0.25;
     else if (e.key === (rtl ? 'ArrowRight' : 'ArrowLeft')) p -= 0.25;
+    // Intentional: Enter, Space and End complete the slide, as pressing the old focused button did.
+    // The knob is disabled until the typed name matches, so the keyboard passes the same guards
+    // as a drag, and the bridge checks the name again.
     else if (e.key === 'Enter' || e.key === ' ' || e.key === 'End') p = 1;
     else if (e.key === 'Home' || e.key === 'Escape') p = 0;
     else return;

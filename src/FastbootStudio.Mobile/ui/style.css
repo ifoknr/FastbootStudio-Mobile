@@ -23,7 +23,7 @@
   --k: 1;
   --e-out: cubic-bezier(0.16, 1, 0.3, 1); --e-spring: cubic-bezier(0.3, 1.15, 0.5, 1); --e-exit: cubic-bezier(0.5, 0, 0.7, 1);
   --bg: #0A0A0B; --surface: #141517; --well: #1E2023; --raised: #26282C; --line: #2A2D31;
-  --text: #F2F3F4; --dim: #A3A7AD; --faint: #6F747B;
+  --text: #F2F3F4; --dim: #A3A7AD; --faint: #8A8F96;
   --accent: #7BE3C8; --ink: #06231C; --mtext: #7BE3C8; --btn: #1C2F2A; --onbtn: #A8EBD9; --ring: rgba(123,227,200,.16);
   --asoft: rgba(123,227,200,.12); --onasoft: #A8EBD9; --sel: rgba(255,255,255,.08);
   --warn: #F2C27B; --wsoft: rgba(242,194,123,.12); --wline: rgba(242,194,123,.35);
@@ -35,7 +35,7 @@
 }
 :root[data-theme=light] {
   --bg: #F4F5F6; --surface: #FFFFFF; --well: #ECEEF0; --raised: #E2E4E7; --line: #D8DBE0;
-  --text: #111214; --dim: #50555C; --faint: #7A7F86;
+  --text: #111214; --dim: #50555C; --faint: #5F646B;
   --mtext: #0B6B57; --btn: #DCF2EB; --onbtn: #0A5546; --ring: rgba(11,107,87,.12);
   --asoft: #DDF6EF; --onasoft: #0A5546; --sel: rgba(17,18,20,.06);
   --warn: #8A4B12; --wsoft: #FFF1E2; --wline: #EFC09B;
@@ -294,6 +294,11 @@ nav.ltabs svg { width: 18px; height: 18px; fill: none; stroke: currentColor; str
 .slide.danger .knob { background: var(--danger); color: var(--surface); }
 .slide.danger.done .sfill { background: var(--danger); }
 .slide.danger .sdone { color: var(--surface); }
+/* A flash that needs the user's word (unconfirmed file, developer mode): the warning colour. */
+.slide.warn .sfill { background: var(--wsoft); }
+.slide.warn .knob { background: var(--warn); color: var(--surface); }
+.slide.warn.done .sfill { background: var(--warn); }
+.slide.warn .sdone { color: var(--surface); }
 
 /* The flash screen: Ghosty, the Liquid Dial timer and the Capsule Fill */
 .runhead { display: flex; flex-direction: column; align-items: center; gap: 8px; }
@@ -393,3 +398,5 @@ button.chip::after { content: ""; position: absolute; inset: -8px -4px; }
 .sig { object-position: left center; }
 [dir=rtl] .sig { object-position: right center; }
 .appname, .dev .who { max-width: 100%; min-width: 0; }
+/* The segmented choices (36px) get the same: a 44px hit area inside the track's padding. */
+.segc button::after { content: ""; position: absolute; inset: -4px 0; }
