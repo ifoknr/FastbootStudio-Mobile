@@ -35,12 +35,96 @@ namespace FastbootStudio.Mobile.Native
         readonly Otg otg;
         readonly Companion companion = new Companion(SuShell.Instance);
         readonly Ledger ledger;
-        readonly SemaphoreSlim busy = new SemaphoreSlim(1, 1);
+        // One for the whole app: when Android makes the activity again, a write started before still holds it.
+        static readonly SemaphoreSlim busy = new SemaphoreSlim(1, 1);
         readonly Dictionary<string, Picked> picked = new Dictionary<string, Picked>(StringComparer.Ordinal);
         Pending pending;
+        PendingRestore restore;
+
+        /// <summary>A restore plan as it was shown: the only one a restore may run.</summary>
+        sealed class PendingRestore
+        {
+            public string Id = Guid.NewGuid().ToString("N"), Name;
+            public List<RestoreItem> Items;
+        }
+
+        // The list shown before the first write of a session (Core's Preflight). Kept here, for the
+        // whole app, so the page cannot skip it: a write is refused until the list was shown and
+        // nothing on it failed. "skip" is set only when everything passed and the person asked
+        // not to see it again; otherwise each showing allows one write.
+        static readonly PreflightSession preflight = new PreflightSession();
+        static int exportsCleared;
 
         /// <summary>The file a running flash reads: never cleaned up under it.</summary>
-        volatile string inUse;
+        static volatile string inUse;
+
+        // ---------------------------------------------------------------- the page and the running job
+        //
+        // Android can make the activity (and so the page and this bridge) again while a write
+        // runs: a language or font-size change, a window resize. The job keeps running on its
+        // thread, so what the page needs to show it lives here, for the whole app: the page
+        // that comes back asks "run.state" and goes on from the steps so far; the end comes as
+        // the "runEnd" event.
+
+        static readonly object liveGate = new object();
+        static MainActivity live;
+        static bool running;
+
+        static readonly object runGate = new object();
+        static string runMeta, runResult, runError;
+        static bool runEnded;
+        static long runSent, runTotal;
+        static readonly List<string> runLines = new List<string>();
+
+        /// <summary>The activity showing the page now; the screen stays on for it while a job runs.</summary>
+        public static void Attach(MainActivity activity)
+        {
+            lock (liveGate)
+            {
+                live = activity;
+                if (running)
+                    activity.KeepAwake(true);
+            }
+        }
+
+        public static void Detach(MainActivity activity)
+        {
+            lock (liveGate)
+                if (live == activity)
+                    live = null;
+        }
+
+        static void Send(string name, JsonNode data)
+        {
+            MainActivity a;
+            lock (liveGate)
+                a = live;
+            a?.Js("window.fbsEvent && window.fbsEvent(" + JsonValue.Create(name).ToJsonString() + "," + (data?.ToJsonString() ?? "null") + ")");
+        }
+
+        /// <summary>A step of the running job: kept for a page that comes back, and sent to the page there is.</summary>
+        static void Progress(string line)
+        {
+            lock (runGate)
+                if (runMeta != null && !runEnded)
+                    runLines.Add(line);
+            JobService.Step(null, line);
+            Send("progress", new JsonObject { ["line"] = line });
+        }
+
+        static JsonNode RunState()
+        {
+            lock (runGate)
+            {
+                if (runMeta == null)
+                    return null;
+                return new JsonObject
+                {
+                    ["meta"] = JsonNode.Parse(runMeta), ["lines"] = Json.Strings(runLines), ["sent"] = runSent, ["total"] = runTotal,
+                    ["state"] = runEnded ? "ended" : "running", ["result"] = runResult == null ? null : JsonNode.Parse(runResult), ["error"] = runError,
+                };
+            }
+        }
 
         public Bridge(MainActivity activity, Phone phone, Settings settings, Otg otg)
         {
@@ -49,6 +133,10 @@ namespace FastbootStudio.Mobile.Native
             this.settings = settings;
             this.otg = otg;
             ledger = new Ledger(activity.FilesDir.AbsolutePath);
+            // What was shared before the app last closed has been read by now: the export folder starts empty.
+            // Once for each start of the app, not each time the activity is made again (an app may still be reading).
+            if (System.Threading.Interlocked.Exchange(ref exportsCleared, 1) == 0)
+                ExportFolder.Clear(ExportProvider.Folder(activity));
         }
 
         /// <summary>Keeps, in the app's own storage, the SHA-256s of a backup the app (or the module, from the app) just made.</summary>
@@ -73,6 +161,9 @@ namespace FastbootStudio.Mobile.Native
         sealed class Pending
         {
             public string Id = Guid.NewGuid().ToString("N"), Kind, Path, Partition;
+
+            /// <summary>For an OTG check: the serial of the phone it was checked against.</summary>
+            public string Serial;
             public CheckResult Check;
             public AnyKernelZip Zip;
         }
@@ -102,8 +193,7 @@ namespace FastbootStudio.Mobile.Native
             });
         }
 
-        public void Event(string name, JsonNode data) =>
-            activity.Js("window.fbsEvent && window.fbsEvent(" + JsonValue.Create(name).ToJsonString() + "," + (data?.ToJsonString() ?? "null") + ")");
+        public void Event(string name, JsonNode data) => Send(name, data);
 
         async Task<JsonNode> Dispatch(string method, JsonObject a)
         {
@@ -130,23 +220,45 @@ namespace FastbootStudio.Mobile.Native
                 case "flash.check":
                     return FlashCheck(a);
                 case "flash.run":
-                    return Exclusive(() => FlashRun(a));
+                    return Exclusive(() => FlashRun(a), a);
                 case "kernel.check":
                     return KernelCheck(a);
                 case "kernel.run":
-                    return Exclusive(() => KernelRun(a));
+                    return Exclusive(() => KernelRun(a), a);
                 case "companion.find":
                     // Only with root: without it the module is of no use, so it is never mentioned.
                     return phone.Root ? companion.Find() : new JsonObject { ["installed"] = false };
                 case "companion.backup":
-                    return Exclusive(() => CompanionBackup(a));
+                    return Exclusive(() => CompanionBackup(a), a);
                 case "companion.bundle":
                     RequireRoot();
                     return new JsonObject { ["file"] = companion.Bundle() };
                 case "backup.list":
                     return BackupList();
                 case "backup.create":
-                    return Exclusive(() => BackupCreate(a));
+                    return Exclusive(() => BackupCreate(a), a);
+                case "backup.space":
+                    return BackupSpace();
+                case "backup.export":
+                    return await BackupExport(a);
+                case "logs.export":
+                    return await SupportExport();
+                case "backup.share":
+                    return BackupShare(a);
+                case "logs.share":
+                    return SupportShare();
+                case "restore.plan":
+                    return RestorePlan(a);
+                case "restore.run":
+                    return Exclusive(() => RestoreRun(a), a);
+                case "preflight":
+                    return PreflightList(a);
+                case "preflight.ack":
+                    return PreflightAck(a);
+                case "sideload.run":
+                    // The USB permission is asked for first; the send itself runs like every other job.
+                    await otg.Permit(Json.Str(a, "id"));
+                    return Exclusive(() => SideloadRun(a), a);
                 case "backup.verify":
                     return BackupVerify(a);
                 case "backup.delete":
@@ -170,13 +282,27 @@ namespace FastbootStudio.Mobile.Native
                 case "otg.check":
                     return OtgCheck(a);
                 case "otg.flash":
-                    return Exclusive(() => OtgFlash(a));
+                    return Exclusive(() => OtgFlash(a), a);
+                case "otg.cancel":
+                    return new JsonObject { ["cancelled"] = otg.Cancel() };
+                case "run.state":
+                    return RunState();
+                case "run.clear":
+                    // The page has shown the result: a page made later starts clean.
+                    lock (runGate)
+                        if (runEnded)
+                        {
+                            runMeta = null;
+                            runLines.Clear();
+                        }
+                    return null;
+                case "logs.save":
+                    return new JsonObject { ["saved"] = await activity.SaveText("fastboot-studio-log-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".txt", string.Join("\n", Log.All()) + "\n") };
                 case "otg.reboot":
                     string target = Json.Str(a, "target");
                     if (target != null && target != "bootloader" && target != "recovery" && target != "fastboot")
                         throw new BridgeError("bad-target");
-                    otg.Reboot(target);
-                    return null;
+                    return new JsonObject { ["answered"] = otg.Reboot(target) };
                 case "otg.close":
                     otg.Close();
                     return null;
@@ -186,20 +312,74 @@ namespace FastbootStudio.Mobile.Native
         }
 
         /// <summary>One write at a time, with the screen kept on while it runs.</summary>
-        JsonNode Exclusive(Func<JsonNode> work)
+        /// <param name="a">The call's arguments: with a "run" object (what the page shows for this job), the job's steps and end are kept for a page that comes back.</param>
+        JsonNode Exclusive(Func<JsonNode> work, JsonObject a = null)
         {
             if (!busy.Wait(0))
                 throw new BridgeError("busy");
-            activity.KeepAwake(true);
+            string meta = (a?["run"] as JsonObject)?.ToJsonString();
+            // Only a job the page shows as one is kept; a quick one without "run" (deleting a backup) leaves the last result alone.
+            bool tracked = meta != null;
+            if (tracked)
+                lock (runGate)
+                {
+                    runMeta = meta;
+                    runLines.Clear();
+                    runResult = runError = null;
+                    runEnded = false;
+                    runSent = runTotal = 0;
+                }
+            lock (liveGate)
+            {
+                running = true;
+                live?.KeepAwake(true);
+            }
+            if (tracked)
+            {
+                // Android keeps the process while this shows; if it cannot be started, the job runs as before (JobService catches it all).
+                JsonObject run = a["run"] as JsonObject;
+                JobService.Begin(activity, Json.Str(run, "kind"), Json.Str(run, "partition"), settings.Lang);
+                activity.AskNotifications(settings);
+            }
+            string error = null;
+            JsonNode result = null;
             try
             {
-                return work();
+                result = work();
+                return result;
+            }
+            catch (BridgeError e)
+            {
+                error = e.Message;
+                throw;
+            }
+            catch (Exception e)
+            {
+                error = "internal: " + e.Message;
+                throw;
             }
             finally
             {
                 inUse = null;
-                activity.KeepAwake(false);
+                JsonNode end = null;
+                lock (runGate)
+                    if (tracked && runMeta != null)
+                    {
+                        runEnded = true;
+                        runError = error;
+                        runResult = error == null ? result?.ToJsonString() : null;
+                        end = new JsonObject { ["result"] = runResult == null ? null : JsonNode.Parse(runResult), ["error"] = runError };
+                    }
+                lock (liveGate)
+                {
+                    running = false;
+                    live?.KeepAwake(false);
+                }
+                if (tracked)
+                    JobService.End();
                 busy.Release();
+                if (end != null)
+                    Send("runEnd", end);
             }
         }
 
@@ -214,6 +394,97 @@ namespace FastbootStudio.Mobile.Native
             int level = activity.Battery;
             if (level >= 0 && level < settings.MinBattery)
                 throw new BridgeError("low-battery");
+        }
+
+        // ---------------------------------------------------------------- before the first write
+
+        /// <summary>The partitions a job of this kind is about to write, as far as the app knows them now.</summary>
+        List<string> PreflightTargets(string kind)
+        {
+            List<string> targets = new List<string>();
+            if (kind == "image" && pending?.Kind == "image")
+                targets.Add(pending.Partition);
+            else if (kind == "kernel")
+                targets.AddRange(new[] { "boot", "init_boot", "vendor_boot", "dtbo" }.Select(b => phone.Target(b, false)).Where(p => p != null));
+            else if (kind == "restore" && restore != null)
+                targets.AddRange(restore.Items.Where(i => i.Writable).Select(i => i.Partition));
+            return targets;
+        }
+
+        List<PreflightItem> PreflightItems(string kind)
+        {
+            PreflightFacts f = new PreflightFacts
+            {
+                Kind = kind, Battery = activity.Battery, MinBattery = settings.MinBattery, Charging = phone.Charging,
+                Root = phone.Root && phone.Props != null, BackupFirst = settings.BackupFirst,
+            };
+            if (f.OtherPhone)
+            {
+                f.OtgSerial = kind == "otg" ? otg.Phone?.Serial : null;
+                f.OtgUnlocked = kind == "otg" ? otg.Phone?.Unlocked : null;
+                return Preflight.Evaluate(f);
+            }
+            if (f.Root)
+            {
+                f.Unlocked = phone.Unlocked;
+                List<string> targets = PreflightTargets(kind);
+                // A backup from today that the app itself recorded, holding every partition about to be written.
+                f.BackupToday = targets.Count > 0 && ledger.Names().Any(n => Preflight.IsFrom(n, DateTime.Now)
+                    && ledger.Get(n) is IReadOnlyDictionary<string, string> sums && targets.All(t => sums.ContainsKey(t + ".img")));
+                if (f.BackupFirst && targets.Count > 0)
+                {
+                    SuShell.Instance.Run("mkdir -p " + Sh.Q(RootFlasher.BackupRoot));
+                    f.NeedBytes = phone.Flasher.BackupBytes(targets);
+                    f.FreeBytes = phone.Flasher.FreeBytes(RootFlasher.BackupRoot);
+                }
+            }
+            return Preflight.Evaluate(f);
+        }
+
+        static string PreflightKind(JsonObject a)
+        {
+            string kind = Json.Str(a, "kind");
+            if (kind != "image" && kind != "kernel" && kind != "restore" && kind != "otg" && kind != "sideload")
+                throw new BridgeError("bad-kind");
+            return kind;
+        }
+
+        /// <summary>{needed: false} once the person asked not to see it again after a clean pass; else the list.</summary>
+        JsonNode PreflightList(JsonObject a)
+        {
+            string kind = PreflightKind(a);
+            List<PreflightItem> items = PreflightItems(kind);
+            // Once it has passed in this run of the app it is not shown again; a failure always shows it.
+            if (!preflight.Needed(items))
+                return new JsonObject { ["needed"] = false };
+            return new JsonObject
+            {
+                ["needed"] = true, ["blocked"] = Preflight.Blocked(items), ["allPass"] = Preflight.AllPass(items),
+                ["items"] = new JsonArray(items.Select(i => (JsonNode)new JsonObject { ["code"] = i.Code, ["level"] = i.Level, ["values"] = Json.Strings(i.Values) }).ToArray()),
+            };
+        }
+
+        /// <summary>
+        /// The person read the list and goes on. Judged again here, not taken from the page: a
+        /// fail still blocks, a warn needs the tick ("accept"), and "not again this session" is
+        /// kept only when everything passed.
+        /// </summary>
+        JsonNode PreflightAck(JsonObject a)
+        {
+            List<PreflightItem> items = PreflightItems(PreflightKind(a));
+            if (Preflight.Blocked(items))
+                throw new BridgeError("preflight-blocked");
+            if (!preflight.Acknowledge(items, Json.Bool(a, "accept")))
+                throw new BridgeError("not-confirmed");
+            Log.Add("pre-flight: " + string.Join(", ", items.Select(i => i.Code + " " + i.Level)));
+            return null;
+        }
+
+        /// <summary>No write before the list has passed in this run of the app (and none after a failure, until it passes again).</summary>
+        static void RequirePreflight()
+        {
+            if (!preflight.MayWrite)
+                throw new BridgeError("preflight-needed");
         }
 
         static Consent ConsentFrom(JsonObject a, Settings settings) => new Consent
@@ -362,7 +633,7 @@ namespace FastbootStudio.Mobile.Native
             if (Json.Str(a, "source") == "backup")
             {
                 string name = Json.Str(a, "name"), file = Json.Str(a, "file");
-                BackupFolder folder = phone.Fetch(name, file) ?? throw new BridgeError("backup-unreadable");
+                BackupFolder folder = phone.Fetch(name, file, inUse) ?? throw new BridgeError("backup-unreadable");
                 p.Path = Path.Combine(folder.Path, file);
                 p.Check = ImageCheck.FromBackup(folder, file, partition, bytes, id, ledger.Get(name));
             }
@@ -378,11 +649,13 @@ namespace FastbootStudio.Mobile.Native
         JsonNode FlashRun(JsonObject a)
         {
             RequireRoot();
-            Pending p = Take(a, "image");
+            // Before the check is taken: a low battery leaves it to be used once the phone is charged.
             RequireBattery();
+            RequirePreflight();
+            Pending p = Take(a, "image");
             inUse = p.Path;
             FlashOutcome o = phone.Flasher.Flash(p.Path, p.Partition, p.Check, ConsentFrom(a, settings), phone.Identity,
-                settings.BackupFirst, settings.ReadBack, line => Event("progress", new JsonObject { ["line"] = line }));
+                settings.BackupFirst, settings.ReadBack, Progress);
             RecordBackup(o.BackupFolder);
             return new JsonObject
             {
@@ -413,12 +686,13 @@ namespace FastbootStudio.Mobile.Native
         JsonNode KernelRun(JsonObject a)
         {
             RequireRoot();
-            Pending p = Take(a, "kernel");
             RequireBattery();
+            RequirePreflight();
+            Pending p = Take(a, "kernel");
             inUse = p.Path;
             AnyKernelInstaller installer = new AnyKernelInstaller(SuShell.Instance, phone.Flasher);
             KernelOutcome o = installer.Install(p.Path, p.Zip, ConsentFrom(a, settings), phone.Identity, phone.Props.Slot,
-                settings.BackupFirst, line => Event("progress", new JsonObject { ["line"] = line }));
+                settings.BackupFirst, Progress);
             RecordBackup(o.BackupFolder);
             return new JsonObject
             {
@@ -446,18 +720,38 @@ namespace FastbootStudio.Mobile.Native
             return list;
         }
 
-        JsonNode BackupCreate(JsonObject a)
+        /// <summary>The partitions a boot backup copies: the allowed ones on the current slot, or on both.</summary>
+        List<string> BackupParts(bool both)
         {
-            RequireRoot();
-            bool both = Json.Bool(a, "both");
             List<string> parts = new List<string>();
             foreach (string b in FlashTargets.Allowed)
                 foreach (string p in both ? new[] { phone.Target(b, false), phone.Target(b, true) } : new[] { phone.Target(b, false) })
                     if (p != null && !parts.Contains(p))
                         parts.Add(p);
-            string folder = phone.Flasher.Backup(parts, phone.Identity, "boot", line => Event("progress", new JsonObject { ["line"] = line }));
+            return parts;
+        }
+
+        /// <summary>What a new backup takes and what is free where backups go, in bytes (null when it cannot be read).</summary>
+        JsonNode BackupSpace()
+        {
+            RequireRoot();
+            // df needs a folder that exists; the first backup makes it anyway.
+            SuShell.Instance.Run("mkdir -p " + Sh.Q(RootFlasher.BackupRoot));
+            return new JsonObject
+            {
+                ["free"] = phone.Flasher.FreeBytes(RootFlasher.BackupRoot),
+                ["need"] = phone.Flasher.BackupBytes(BackupParts(false)), ["needBoth"] = phone.Flasher.BackupBytes(BackupParts(true)),
+            };
+        }
+
+        JsonNode BackupCreate(JsonObject a)
+        {
+            RequireRoot();
+            bool both = Json.Bool(a, "both");
+            List<string> parts = BackupParts(both);
+            string folder = phone.Flasher.Backup(parts, phone.Identity, "boot", Progress);
             if (folder == null)
-                throw new BridgeError("backup-failed");
+                throw new BridgeError(phone.Flasher.BackupError ?? "backup-failed");
             RecordBackup(folder);
             return new JsonObject { ["name"] = Path.GetFileName(folder) };
         }
@@ -467,16 +761,319 @@ namespace FastbootStudio.Mobile.Native
             RequireRoot();
             if (!Json.Bool(companion.Find(), "usable"))
                 throw new BridgeError("companion-missing");
-            string folder = companion.Backup(Json.Str(a, "set"), line => Event("progress", new JsonObject { ["line"] = line }));
+            string folder = companion.Backup(Json.Str(a, "set"), Progress);
             RecordBackup(folder);
             return new JsonObject { ["name"] = folder };
+        }
+
+        // ---------------------------------------------------------------- a whole backup back
+
+        /// <summary>
+        /// The plan for putting a backup back as a whole: refused outright unless the app's own
+        /// record says it is this phone's and unchanged; then every image the app may write is
+        /// copied in turn and given the check a single flash gets. Nothing is written here.
+        /// </summary>
+        JsonNode RestorePlan(JsonObject a)
+        {
+            RequireRoot();
+            if (busy.CurrentCount == 0)
+                throw new BridgeError("busy");
+            string name = Json.Str(a, "name");
+            if (!BackupListing.IsName(name))
+                throw new BridgeError("not-allowed");
+            BackupEntry e = phone.Backups().FirstOrDefault(b => b.Name == name) ?? throw new BridgeError("backup-unreadable");
+            PhoneIdentity id = phone.Identity;
+            IReadOnlyDictionary<string, string> recorded = ledger.Get(name);
+            string refusal = BackupRestore.Refusal(e, recorded, id);
+            if (refusal != null)
+            {
+                Log.Add("restore " + name + " refused: " + refusal);
+                return new JsonObject { ["refused"] = refusal, ["name"] = name, ["serial"] = e.Serial, ["model"] = e.Model };
+            }
+            List<RestoreItem> plan = BackupRestore.Plan(e.Sums.Keys, phone.Partitions, phone.Props?.Slot);
+            List<RestoreItem> toCheck = plan.Where(i => i.Writable).ToList();
+            for (int n = 0; n < toCheck.Count; n++)
+            {
+                RestoreItem item = toCheck[n];
+                Event("restorePlan", new JsonObject { ["file"] = item.File, ["n"] = n + 1, ["total"] = toCheck.Count });
+                BackupFolder folder = phone.Fetch(name, item.File, inUse);
+                BackupRestore.Checked(item, folder == null ? null
+                    : ImageCheck.FromBackup(folder, item.File, item.Partition, phone.Flasher.PartitionBytes(item.Partition), id, recorded));
+                // The copy was only for the check: the write fetches it again and the flasher compares it with this check's SHA-256.
+                try { if (folder != null) File.Delete(Path.Combine(folder.Path, item.File)); } catch (IOException) { }
+            }
+            PendingRestore p = new PendingRestore { Name = name, Items = plan };
+            lock (picked)
+                restore = p;
+            Log.Add("restore plan " + name + ": " + string.Join(", ", plan.Select(i => i.File + " " + i.State + (i.Reason == null ? "" : " (" + i.Reason + ")"))));
+            List<string> writable = plan.Where(i => i.Writable).Select(i => i.Partition).ToList();
+            JsonArray items = new JsonArray();
+            foreach (RestoreItem i in plan)
+                items.Add(new JsonObject
+                {
+                    ["file"] = i.File, ["partition"] = i.Partition, ["state"] = i.State, ["reason"] = i.Reason,
+                    ["bytes"] = i.Writable ? phone.Flasher.PartitionBytes(i.Partition) : null,
+                    ["check"] = i.Check == null ? null : Json.Check(i.Check, false),
+                });
+            return new JsonObject
+            {
+                ["planId"] = p.Id, ["name"] = name, ["serial"] = id?.Serial, ["model"] = id?.Model, ["slot"] = phone.Props?.Slot, ["items"] = items,
+                ["backupFirst"] = settings.BackupFirst, ["free"] = phone.Flasher.FreeBytes(RootFlasher.BackupRoot),
+            };
+        }
+
+        JsonNode RestoreRun(JsonObject a)
+        {
+            RequireRoot();
+            RequireBattery();
+            RequirePreflight();
+            PendingRestore p;
+            lock (picked)
+            {
+                p = restore;
+                if (p == null || p.Id != Json.Str(a, "planId"))
+                    throw new BridgeError("check-expired");
+                restore = null;
+            }
+            HashSet<string> files = new HashSet<string>((a["files"] as JsonArray ?? new JsonArray()).Select(f => f?.GetValue<string>()), StringComparer.Ordinal);
+            // In the plan's own order, and only what the plan offered: a name the plan did not offer refuses the whole restore.
+            List<RestoreItem> chosen = p.Items.Where(i => i.Writable && files.Contains(i.File)).ToList();
+            if (chosen.Count != files.Count || chosen.Count == 0)
+                throw new BridgeError("not-confirmed");
+            // The backup is still what the plan was made from.
+            BackupEntry e = phone.Backups().FirstOrDefault(b => b.Name == p.Name);
+            if (BackupRestore.Refusal(e, ledger.Get(p.Name), phone.Identity) != null)
+                throw new BridgeError("check-expired");
+            inUse = Path.Combine(phone.CacheDir, "backup", p.Name) + "/";
+            RestoreOutcome o = BackupRestore.Run(chosen, file =>
+            {
+                BackupFolder folder = phone.Fetch(p.Name, file);
+                return folder == null ? null : Path.Combine(folder.Path, file);
+            }, phone.Flasher, phone.Identity, settings.BackupFirst, settings.ReadBack, Progress);
+            RecordBackup(o.BackupFolder);
+            return new JsonObject
+            {
+                ["written"] = Json.Strings(o.Written), ["failed"] = o.Failed, ["notWritten"] = Json.Strings(o.NotWritten), ["error"] = o.Error,
+                ["backup"] = o.BackupFolder == null ? null : Path.GetFileName(o.BackupFolder), ["name"] = p.Name,
+            };
+        }
+
+        // ---------------------------------------------------------------- one file to keep or send
+
+        /// <summary>
+        /// A backup folder as one tar, written where the person chooses (the system's "save"
+        /// page), then read back from there: every image in the archive must have the SHA-256
+        /// SHA256SUMS (and the app's own record) gives it, or the file is removed again.
+        /// </summary>
+        async Task<JsonNode> BackupExport(JsonObject a)
+        {
+            RequireRoot();
+            string name = Json.Str(a, "name");
+            BackupEntry e = BackupListing.IsName(name) ? phone.Backups().FirstOrDefault(b => b.Name == name) : null;
+            if (e == null || e.Sums.Count == 0)
+                throw new BridgeError("backup-unreadable");
+            Android.Net.Uri uri = await activity.CreateDocument(name + ".tar", "application/x-tar");
+            if (uri == null)
+                return new JsonObject { ["saved"] = false };
+            if (!busy.Wait(0))
+                throw new BridgeError("busy");
+            try
+            {
+                bool written;
+                using (Stream output = activity.OpenOutput(uri))
+                    written = phone.ExportTar(name, output);
+                List<string> bad = new List<string> { "SHA256SUMS" };
+                if (written)
+                    using (Stream input = activity.OpenInput(uri))
+                        bad = ArchiveMismatches(input, name, e);
+                if (!written || bad.Count > 0)
+                {
+                    activity.Discard(uri);
+                    Log.Add("export " + name + " failed: " + string.Join(", ", bad));
+                    throw new BridgeError("export-failed: " + string.Join(", ", bad));
+                }
+                Log.Add("export " + name + ": " + e.Sums.Count + " images in one archive, hashes checked");
+                return new JsonObject { ["saved"] = true, ["files"] = e.Sums.Count };
+            }
+            catch (Exception x) when (x is IOException || x is InvalidDataException || x is Java.IO.IOException)
+            {
+                activity.Discard(uri);
+                Log.Add("export " + name + " failed: " + x.Message);
+                throw new BridgeError("export-failed");
+            }
+            finally
+            {
+                busy.Release();
+            }
+        }
+
+        /// <summary>What does not match in a written archive: against SHA256SUMS, and against the app's own record when it has one.</summary>
+        List<string> ArchiveMismatches(Stream archive, string name, BackupEntry e)
+        {
+            Dictionary<string, string> inside = Tar.Hashes(archive);
+            List<string> bad = Tar.Mismatches(inside, e.Sums);
+            if (ledger.Get(name) is IReadOnlyDictionary<string, string> recorded)
+                bad.AddRange(Tar.Mismatches(inside, recorded).Where(f => !bad.Contains(f)));
+            return bad;
+        }
+
+        /// <summary>
+        /// The same archive, handed to another app through the share sheet: written into the
+        /// app's own export folder (emptied first), read back and checked like a saved one, then
+        /// offered. The file stays until the next export or the next start, because the app it
+        /// is sent to reads it later.
+        /// </summary>
+        JsonNode BackupShare(JsonObject a)
+        {
+            RequireRoot();
+            string name = Json.Str(a, "name");
+            BackupEntry e = BackupListing.IsName(name) ? phone.Backups().FirstOrDefault(b => b.Name == name) : null;
+            if (e == null || e.Sums.Count == 0)
+                throw new BridgeError("backup-unreadable");
+            if (!busy.Wait(0))
+                throw new BridgeError("busy");
+            string file = name + ".tar", path = Path.Combine(ExportFolder.Clear(ExportProvider.Folder(activity)), file);
+            try
+            {
+                long? free = phone.Flasher.FreeBytes(activity.CacheDir.AbsolutePath);
+                if (free.HasValue && e.Kb * 1024 + RootFlasher.BackupMargin > free.Value)
+                    throw new BridgeError("no-space");
+                bool written;
+                using (FileStream output = File.Create(path))
+                    written = phone.ExportTar(name, output);
+                List<string> bad = new List<string> { "SHA256SUMS" };
+                if (written)
+                    using (FileStream input = File.OpenRead(path))
+                        bad = ArchiveMismatches(input, name, e);
+                if (!written || bad.Count > 0)
+                {
+                    Log.Add("share " + name + " failed: " + string.Join(", ", bad));
+                    throw new BridgeError("export-failed: " + string.Join(", ", bad));
+                }
+                Log.Add("share " + name + ": " + e.Sums.Count + " images in one archive, hashes checked");
+                activity.ShareExport(file);
+                return new JsonObject { ["shared"] = true, ["files"] = e.Sums.Count };
+            }
+            catch (Exception x) when (x is BridgeError || x is IOException || x is InvalidDataException)
+            {
+                try { File.Delete(path); } catch (IOException) { }
+                if (x is BridgeError)
+                    throw;
+                Log.Add("share " + name + " failed: " + x.Message);
+                throw new BridgeError("export-failed");
+            }
+            finally
+            {
+                busy.Release();
+            }
+        }
+
+        /// <summary>The support archive through the share sheet.</summary>
+        JsonNode SupportShare()
+        {
+            if (!busy.Wait(0))
+                throw new BridgeError("busy");
+            string file = "fastboot-studio-support-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".tar";
+            string path = Path.Combine(ExportFolder.Clear(ExportProvider.Folder(activity)), file);
+            try
+            {
+                using (FileStream output = File.Create(path))
+                    WriteSupport(output);
+                using (FileStream input = File.OpenRead(path))
+                    if (Tar.Hashes(input).Count != 2)
+                        throw new InvalidDataException("not what was written");
+                activity.ShareExport(file);
+                return new JsonObject { ["shared"] = true };
+            }
+            catch (Exception x) when (x is IOException || x is InvalidDataException)
+            {
+                try { File.Delete(path); } catch (IOException) { }
+                Log.Add("support archive failed: " + x.Message);
+                throw new BridgeError("export-failed");
+            }
+            finally
+            {
+                busy.Release();
+            }
+        }
+
+        /// <summary>The log and the phone's details (serial masked), as the two files of a support archive.</summary>
+        void WriteSupport(Stream output)
+        {
+            byte[] log = System.Text.Encoding.UTF8.GetBytes(string.Join("\n", Log.All()) + "\n");
+            byte[] device = System.Text.Encoding.UTF8.GetBytes("Fastboot Studio Mobile " + activity.Version + "\n" + phone.LastDetails + "\n");
+            Tar.WriteFile(output, "log.txt", new MemoryStream(log), log.Length, DateTime.Now);
+            Tar.WriteFile(output, "device.txt", new MemoryStream(device), device.Length, DateTime.Now);
+            Tar.WriteEnd(output);
+        }
+
+        /// <summary>The app's log and the phone's details (serial masked) as one small tar, for a support message.</summary>
+        async Task<JsonNode> SupportExport()
+        {
+            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            Android.Net.Uri uri = await activity.CreateDocument("fastboot-studio-support-" + stamp + ".tar", "application/x-tar");
+            if (uri == null)
+                return new JsonObject { ["saved"] = false };
+            try
+            {
+                using (Stream output = activity.OpenOutput(uri))
+                    WriteSupport(output);
+                using (Stream input = activity.OpenInput(uri))
+                    if (Tar.Hashes(input).Count != 2)
+                        throw new InvalidDataException("not what was written");
+                return new JsonObject { ["saved"] = true };
+            }
+            catch (Exception x) when (x is IOException || x is InvalidDataException || x is Java.IO.IOException)
+            {
+                activity.Discard(uri);
+                Log.Add("support archive failed: " + x.Message);
+                throw new BridgeError("export-failed");
+            }
+        }
+
+        // ---------------------------------------------------------------- sideload (experimental)
+
+        JsonNode SideloadRun(JsonObject a)
+        {
+            RequireBattery();
+            RequirePreflight();
+            Picked f = PickedFile(a);
+            if (!IsZip(f.Path))
+                throw new BridgeError("not-a-zip");
+            inUse = f.Path;
+            long last = -1;
+            string mode = otg.Sideload(Json.Str(a, "id"), f.Path, (sent, total) =>
+            {
+                long percent = sent * 100 / Math.Max(1, total);
+                if (percent == last)
+                    return;
+                last = percent;
+                lock (runGate)
+                {
+                    runSent = sent;
+                    runTotal = total;
+                }
+                JobService.Step(null, null, (int)percent);
+                Event("otgProgress", new JsonObject { ["sent"] = sent, ["total"] = total });
+            }, () => Progress("approve"));
+            return new JsonObject { ["mode"] = mode, ["size"] = f.Size };
         }
 
         JsonNode BackupVerify(JsonObject a)
         {
             RequireRoot();
-            List<string> failed = phone.Verify(Json.Str(a, "name")) ?? throw new BridgeError("not-allowed");
-            return new JsonObject { ["failed"] = Json.Strings(failed) };
+            string name = Json.Str(a, "name");
+            List<string> failed = phone.Verify(name) ?? throw new BridgeError("not-allowed");
+            // SHA256SUMS sits beside the images on shared storage; the app's own record of a backup it made does not.
+            IReadOnlyDictionary<string, string> recorded = ledger.Get(name);
+            if (recorded != null)
+            {
+                BackupEntry e = phone.Backups().FirstOrDefault(b => b.Name == name);
+                foreach (string f in BackupListing.NotAsRecorded(e?.Sums, recorded))
+                    if (!failed.Contains(f))
+                        failed.Add(f);
+            }
+            return new JsonObject { ["failed"] = Json.Strings(failed), ["recorded"] = recorded != null };
         }
 
         JsonNode BackupDelete(JsonObject a)
@@ -494,6 +1091,9 @@ namespace FastbootStudio.Mobile.Native
             string target = Json.Str(a, "target");
             if (target != null && target != "bootloader" && target != "recovery")
                 throw new BridgeError("bad-target");
+            // Never under a running write or backup.
+            if (busy.CurrentCount == 0)
+                throw new BridgeError("busy");
             SuShell.Instance.Run(target == null ? "svc power reboot || reboot" : "reboot " + target);
             return null;
         }
@@ -511,7 +1111,6 @@ namespace FastbootStudio.Mobile.Native
             long now = DateTime.UtcNow.Ticks;
             if (!force && (!settings.AutoUpdate || now - settings.LastUpdateCheck < UpdateCheck.Every.Ticks))
                 return new JsonObject { ["skipped"] = true };
-            settings.LastUpdateCheck = now;
             string installed = activity.Version;
             using (System.Net.Http.HttpRequestMessage request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, UpdateCheck.Api))
             {
@@ -519,17 +1118,21 @@ namespace FastbootStudio.Mobile.Native
                 request.Headers.Accept.ParseAdd("application/vnd.github+json");
                 System.Net.Http.HttpResponseMessage response;
                 try { response = await Http.SendAsync(request); }
-                catch (Exception e) when (e is System.Net.Http.HttpRequestException || e is TaskCanceledException)
+                // Android's handler reports no network as a WebException or a Java IOException, not an HttpRequestException.
+                catch (Exception e) when (e is System.Net.Http.HttpRequestException || e is TaskCanceledException
+                    || e is System.Net.WebException || e is IOException || e is Java.IO.IOException)
                 {
                     Log.Add("update check: " + e.Message);
                     throw new BridgeError("update-offline");
                 }
                 using (response)
                 {
+                    if (!response.IsSuccessStatusCode && response.StatusCode != System.Net.HttpStatusCode.NotFound)
+                        throw new BridgeError("update-failed: " + (int)response.StatusCode);
+                    // Only an answer counts as today's check: offline, the next start tries again.
+                    settings.LastUpdateCheck = now;
                     if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
                         return new JsonObject { ["installed"] = installed, ["none"] = true };
-                    if (!response.IsSuccessStatusCode)
-                        throw new BridgeError("update-failed: " + (int)response.StatusCode);
                     UpdateCheck.Release r = UpdateCheck.Newest(await response.Content.ReadAsStringAsync(), installed);
                     if (r == null)
                         return new JsonObject { ["installed"] = installed, ["none"] = true };
@@ -553,8 +1156,8 @@ namespace FastbootStudio.Mobile.Native
             if (!FlashTargets.IsAllowed(baseName))
                 throw new BridgeError("not-allowed");
             string partition = target.Target(baseName, Json.Bool(a, "other")) ?? throw new BridgeError("no-partition");
-            long? bytes = target.Partitions.TryGetValue(partition, out long b) ? b : (long?)null;
-            Pending p = new Pending { Kind = "otg", Partition = partition };
+            long? bytes = target.Partitions.TryGetValue(partition, out long b) && b >= 0 ? b : (long?)null;
+            Pending p = new Pending { Kind = "otg", Partition = partition, Serial = target.Serial };
             string token = Json.Str(a, "token");
             if (Json.Str(a, "source") == "folder")
             {
@@ -587,8 +1190,15 @@ namespace FastbootStudio.Mobile.Native
 
         JsonNode OtgFlash(JsonObject a)
         {
+            // This phone's battery: it is the one sending, and it must not go off half-way.
+            RequireBattery();
+            RequirePreflight();
             Pending p = Take(a, "otg");
             inUse = p.Path;
+            // The check was made against one phone: it is not used for another one opened since.
+            OtgPhone now = otg.Phone ?? throw new BridgeError("usb-gone");
+            if (now.Serial != p.Serial)
+                throw new BridgeError("serial-mismatch");
             if (!RootFlasher.Allowed(p.Check, p.Partition, ConsentFrom(a, settings)))
                 throw new BridgeError("not-confirmed");
             long last = -1;
@@ -598,6 +1208,12 @@ namespace FastbootStudio.Mobile.Native
                 if (percent == last)
                     return;
                 last = percent;
+                lock (runGate)
+                {
+                    runSent = sent;
+                    runTotal = total;
+                }
+                JobService.Step(null, null, (int)percent);
                 Event("otgProgress", new JsonObject { ["sent"] = sent, ["total"] = total });
             });
             return new JsonObject { ["partition"] = p.Partition, ["sha256"] = p.Check.Sha256 };

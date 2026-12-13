@@ -19,13 +19,12 @@ says so.
 
 ## Brand (fixed: change only when IFOKNR asks)
 The full guide and the source files are in `ifoknr/tools`, folder `brand/` (BRAND.md). In short:
-- IFOKNR's mark is `IF` in the Swamp Ninja lettering on a soft deep-violet tile, and the name is
-  `IFOKNR` in the same lettering, lilac to violet to rose on dark (darker violets on light).
-  The apps and tools use these. On an About page: mark, name, "Developer" under it.
-- ifoknr.com uses a new mark and name: `IF` and `IFOKNR` in the Audiowide lettering, a graphite
-  tile, the name silver on dark and graphite on light.
+- The developer brand is the dark robot mark on a graphite squircle, with the name `IFOKNR`
+  drawn as outlines from Bricolage Grotesque in one plain colour: #F2F3F4 on dark, #111214 on
+  light. No violet and no gradient. On an About page: the mark, the name, and «المطوّر» /
+  "Developer" under it.
 - App and tool names are drawn in the Prixma Bold Italic lettering, small.
-- Each app and tool has a fixed icon, never violet. Since 9 Nov 2026 the Fastboot Studio apps'
-  icons are glass (docs/icon): grey glass in dark, frosted glass with a blue bolt in light.
+- Each app and tool has a fixed icon, never violet. Since 10 Dec 2026 this app's icon is Ghosty with headphones on a graphite tile (docs/icon), the same in dark
+  and light.
 - Never commit a font file (personal-use licences): text is drawn as outlines.
 - Numbers in English digits in every language.

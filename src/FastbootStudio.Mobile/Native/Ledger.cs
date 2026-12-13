@@ -56,13 +56,25 @@ namespace FastbootStudio.Mobile.Native
             }
         }
 
+        /// <summary>The names of every backup the app has a record of.</summary>
+        public List<string> Names()
+        {
+            lock (gate)
+                return Load().Select(b => b.Key).ToList();
+        }
+
         public void Forget(string backup)
         {
             lock (gate)
             {
                 JsonObject all = Load();
                 if (all.Remove(backup))
-                    File.WriteAllText(path, all.ToJsonString());
+                {
+                    // Written beside and moved over, like Record: a crash never leaves half a record.
+                    string tmp = path + ".tmp";
+                    File.WriteAllText(tmp, all.ToJsonString());
+                    File.Move(tmp, path, true);
+                }
             }
         }
     }

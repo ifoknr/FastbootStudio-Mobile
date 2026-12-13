@@ -24,6 +24,9 @@ namespace FastbootStudio.Mobile.Native
         public bool BackupFirst => prefs.GetBoolean("backupFirst", true);
         public bool ReadBack => prefs.GetBoolean("readBack", true);
 
+        /// <summary>The soft click on every press. Kept here: the WebView has no DOM storage.</summary>
+        public bool Sound => prefs.GetBoolean("sound", true);
+
         /// <summary>The lowest battery level a flash on this phone starts at.</summary>
         public int MinBattery => prefs.GetInt("minBattery", 50);
 
@@ -38,6 +41,13 @@ namespace FastbootStudio.Mobile.Native
         {
             get => prefs.GetLong("lastUpdateCheck", 0);
             set { using (ISharedPreferencesEditor e = prefs.Edit()) { e.PutLong("lastUpdateCheck", value); e.Apply(); } }
+        }
+
+        /// <summary>The permission to show notifications was asked for once (Android 13 and later): it is not asked again.</summary>
+        public bool AskedNotifications
+        {
+            get => prefs.GetBoolean("askedNotifications", false);
+            set { using (ISharedPreferencesEditor e = prefs.Edit()) { e.PutBoolean("askedNotifications", value); e.Apply(); } }
         }
 
         /// <summary>Changes one setting; anything not listed here, or out of range, is ignored.</summary>
@@ -66,6 +76,7 @@ namespace FastbootStudio.Mobile.Native
                     case "autoUpdate":
                     case "backupFirst":
                     case "readBack":
+                    case "sound":
                         if (value != null && (value.GetValueKind() == JsonValueKind.True || value.GetValueKind() == JsonValueKind.False))
                             e.PutBoolean(key, value.GetValue<bool>());
                         break;
@@ -89,7 +100,7 @@ namespace FastbootStudio.Mobile.Native
         {
             ["theme"] = Theme, ["lang"] = Lang, ["dev"] = DeveloperMode, ["backupFirst"] = BackupFirst,
             ["readBack"] = ReadBack, ["minBattery"] = MinBattery, ["autoUpdate"] = AutoUpdate,
-            ["textSize"] = TextSize,
+            ["textSize"] = TextSize, ["sound"] = Sound,
         };
     }
 }
