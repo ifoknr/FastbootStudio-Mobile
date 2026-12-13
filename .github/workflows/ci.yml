@@ -17,6 +17,29 @@ jobs:
           dotnet-version: 8.0.x
       - run: dotnet test tests/FastbootStudio.Mobile.Core.Tests -c Release
 
+  ui:
+    # The web page with demo.js (the pretend phone) in headless Chromium, in Arabic and English.
+    name: page smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: syntax
+        run: for f in src/FastbootStudio.Mobile/ui/*.js tests/ui/*.js; do node --check "$f"; done
+      - name: install Playwright
+        working-directory: tests/ui
+        run: npm install --no-save --no-package-lock playwright && npx playwright install --with-deps chromium
+      - name: flows
+        run: mkdir -p shots && SMOKE_SHOTS=shots node tests/ui/smoke.js
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: page-smoke-shots
+          path: shots/
+          retention-days: 7
+
   apk:
     # A test APK to install by hand. Nothing is released or tagged here.
     name: test APK
