@@ -703,12 +703,14 @@ S.confirm = sh => {
       : t(`كتابة ${LE(sh.check.partition)} على هذا الجوال`, `Write ${esc(sh.check.partition)} on this phone`);
     return sheet('accent', `<div class="banner ok">${svg('shield')}<div class="body"><div class="big">${t('الملف مطابق ✓', 'The file checks out ✓')}</div><div class="note">${where}${ctx !== 'otg' && st.s.backupFirst && !sh.check.rollback ? t('، بعد نسخة احتياطية من القسم الحالي.', ', after a backup of the current partition.') : '.'}</div></div></div>
       ${target}
-      <div class="row2"><button class="btn" data-act="sheetClose"><span>${t('إلغاء', 'Cancel')}</span></button><button class="btn primary" data-act="${go}"><span>${t('فلّش', 'Flash')}</span></button></div>`);
+      ${slide(t('اسحب للتفليش', 'Slide to flash'), t('بدأ التفليش', 'Flashing started'), go, '', false)}
+      <button class="btn" data-act="sheetClose"><span>${t('إلغاء', 'Cancel')}</span></button>`);
   }
   return sheet('notice', `<div class="banner info">${svg('info')}<div class="body"><div class="big">${t('تنبيه خفيف', 'Worth knowing')}</div><div class="note">${t('الملف سليم، بس فيه شي مختلف عن اللي شغّال الحين. أنت تختار.', 'The file is fine, but something differs from what runs now. Your call.')}</div></div></div>
     <div class="card" style="padding:10px 14px">${checkRows(c, ctx)}</div>
     ${target}
-    <div class="row2"><button class="btn" data-act="sheetClose"><span>${t('إلغاء', 'Cancel')}</span></button><button class="btn primary" data-act="${go}" data-notice="1"><span>${t('أكمل', 'Continue')}</span></button></div>`);
+    ${slide(t('اسحب للمتابعة', 'Slide to go on'), t('بدأ التفليش', 'Flashing started'), go, 'data-notice="1"', false)}
+    <button class="btn" data-act="sheetClose"><span>${t('إلغاء', 'Cancel')}</span></button>`);
 };
 
 S.pickBackup = () => {
@@ -786,12 +788,14 @@ S.restoreConfirm = sh => {
   return sheet('warn', `<div class="banner warn">${svg('warn')}<div class="body"><div class="big">${M.planTitle()}</div><div class="note">${M.confirmRestore(p, chosen.length)}</div></div></div>
     <div class="card" style="padding:8px 12px">${rows(chosen.map(i => [LE(i.partition), esc(mib(i.bytes))]))}</div>
     <div class="note">${p.rollback ? M.rollbackNote() : p.backupFirst ? M.planBackup(null, null) : M.planNoBackup()}</div>
-    <div class="row2"><button class="btn" data-act="sheetClose"><span>${t('إلغاء', 'Cancel')}</span></button><button class="btn warnb" data-act="doRestore"><span>${M.planGo(chosen.length)}</span></button></div>`);
+    ${slide(M.planSlide(chosen.length), t('بدأ الاسترجاع', 'Restore started'), 'doRestore', '', false).replace('class="slide', 'class="slide warn')}
+    <button class="btn" data-act="sheetClose"><span>${t('إلغاء', 'Cancel')}</span></button>`);
 };
 
 S.sideConfirm = sh => sheet('warn', `<div class="banner warn">${svg('warn')}<div class="body"><div class="big">${M.sideTitle()} ${chip('warn', M.experimental())}</div><div class="note">${M.sideConfirm(sh.file.name, sh.file.size)}</div></div></div>
   <div class="note">${M.sideHonest()}</div>
-  <div class="row2"><button class="btn" data-act="sheetClose"><span>${t('إلغاء', 'Cancel')}</span></button><button class="btn primary" data-act="doSide"><span>${M.sideSend()}</span></button></div>`);
+  ${slide(M.sideSlide(), t('بدأ الإرسال', 'Sending started'), 'doSide', '', false).replace('class="slide', 'class="slide warn')}
+  <button class="btn" data-act="sheetClose"><span>${t('إلغاء', 'Cancel')}</span></button>`);
 
 S.deleteBackup = sh => sheet('danger', `<h3>${t('حذف النسخة؟', 'Delete the backup?')}</h3><div class="note ltr">${esc(sh.name)}</div>
   <div class="note" style="color:var(--text)">${t('الحذف نهائي. إذا هذي آخر نسخة لجوالك، خذ نسخة جديدة قبل أي تفليش.', 'This cannot be undone. If it is your phone’s last backup, take a new one before flashing.')}</div>

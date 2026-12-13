@@ -73,6 +73,8 @@ const M = {
   planNote: () => t('كل صورة مرّت بنفس فحص التفليش العادي. الكتابة قسم قسم مع قراءة بعد كل قسم، وتوقف عند أول خطأ.', 'Every image went through the same check as a single flash. They are written one by one, each read back, and it stops at the first failure.'),
   planBackup: (need, free) => t(`أول شي ينأخذ نسخة من الأقسام اللي بتنكتب${need != null && free != null ? `: تحتاج ${LE(mib(need))} · المتاح ${LE(mib(free))}` : ''}.`, `First, a backup of the partitions about to be overwritten is taken${need != null && free != null ? `: needs ${esc(mib(need))} · ${esc(mib(free))} free` : ''}.`),
   // Putting back the copy the last write made: it undoes that write, so no copy is taken first.
+  planSlide: n => t(`اسحب لترجيع ${n === 1 ? 'قسم' : n === 2 ? 'قسمين' : n + ' أقسام'}`, `Slide to restore ${n} partition${n === 1 ? '' : 's'}`),
+  sideSlide: () => t('اسحب للإرسال للريكفري', 'Slide to send to recovery'),
   rollbackNote: () => t('هذي النسخة اللي انأخذت قبل آخر كتابة، فترجيعها يلغي اللي صار. ما تنأخذ نسخة ثانية قبلها.', 'This is the copy made before the last write, so putting it back undoes it. No other copy is taken first.'),
   // A write the app was stopped in the middle of (the job record left from before the app started again).
   copying: (name, pct) => t(`ينسخ ${LE(name)} للتطبيق${pct != null ? ` · ${L(pct + '%')}` : '…'}`, `Copying ${esc(name)} into the app${pct != null ? ` · ${pct}%` : '…'}`),
