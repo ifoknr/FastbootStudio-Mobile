@@ -142,7 +142,9 @@ const fx = (() => {
   }
 
   // ---- Slide to Confirm: drag the knob; it commits at 85%, and returns if let go before
-  let drag = null;
+  let drag = null, idle = [], downOn = null;
+  // The page waits to be drawn again until a drag ends: drawn mid-drag, the slide would be reset under the finger.
+  function settled() { const f = idle; idle = []; f.forEach(fn => fn()); }
   const geo = s => { const k = s.querySelector('.knob'); return { k, max: s.clientWidth - k.offsetWidth - 8 }; };
   const sg = () => document.documentElement.dir === 'rtl' ? -1 : 1;
   function paint(s, p, live) {
@@ -171,26 +173,45 @@ const fx = (() => {
     if (s.classList.contains('done')) return;
     try { k.setPointerCapture(e.pointerId); } catch (_) { /* old WebView */ }
     drag = { s, x0: e.clientX, max: geo(s).max };
+    downOn = k;
     e.preventDefault();
   });
   document.addEventListener('pointermove', e => {
     if (!drag) return;
     // The page drew itself again mid-drag (an event from the bridge): this slide is gone.
-    if (!drag.s.isConnected) { drag = null; return; }
+    if (!drag.s.isConnected) { drag = null; settled(); return; }
     const p = Math.min(1, Math.max(0, (e.clientX - drag.x0) * sg() / drag.max));
-    if (p >= 0.85) { const s = drag.s; drag = null; commit(s); return; }
+    if (p >= 0.85) { const s = drag.s; drag = null; commit(s); settled(); return; }
     paint(drag.s, p, true);
   });
-  const up = () => { if (!drag) return; const s = drag.s; drag = null; if (s.isConnected) paint(s, 0, false); };
+  const up = () => { if (!drag) return; const s = drag.s; drag = null; if (s.isConnected) paint(s, 0, false); settled(); };
   document.addEventListener('pointerup', up);
   document.addEventListener('pointercancel', up);
+  // A click on the knob: a tap with a finger (a pointerdown came first) only shows which way to
+  // slide; a click with no finger behind it is a screen reader's "activate" (TalkBack's double
+  // tap) or a switch, and confirms like Enter. The knob is disabled until a typed name matches.
+  document.addEventListener('click', e => {
+    const k = e.target.closest && e.target.closest('.slide .knob');
+    const tapped = downOn === k;
+    downOn = null;
+    if (!k || k.disabled) return;
+    const s = k.closest('.slide');
+    if (s.classList.contains('done')) return;
+    if (!tapped) { commit(s); return; }
+    if (rm()) return;
+    s.classList.remove('nudge');
+    void s.offsetWidth;
+    s.classList.add('nudge');
+    setTimeout(() => s.classList.remove('nudge'), 700);
+  });
   document.addEventListener('keydown', e => {
     const k = e.target.closest && e.target.closest('.slide .knob');
     if (!k || k.disabled) return;
     const s = k.closest('.slide'), rtl = sg() < 0;
     let p = +(s.style.getPropertyValue('--p') || 0);
-    if (e.key === (rtl ? 'ArrowLeft' : 'ArrowRight')) p += 0.25;
-    else if (e.key === (rtl ? 'ArrowRight' : 'ArrowLeft')) p -= 0.25;
+    // Up and Down too: a screen reader's swipe on a slider sends them (role=slider).
+    if (e.key === (rtl ? 'ArrowLeft' : 'ArrowRight') || e.key === 'ArrowUp') p += 0.25;
+    else if (e.key === (rtl ? 'ArrowRight' : 'ArrowLeft') || e.key === 'ArrowDown') p -= 0.25;
     // Intentional: Enter, Space and End complete the slide, as pressing the old focused button did.
     // The knob is disabled until the typed name matches, so the keyboard passes the same guards
     // as a drag, and the bridge checks the name again.
@@ -204,6 +225,10 @@ const fx = (() => {
 
   return {
     pre, post, rm, OUT, SPRING,
+    /** True while a finger holds a slide's knob. */
+    dragging: () => !!drag,
+    /** Runs fn once no slide is held (at once when none is). */
+    whenSettled(fn) { if (drag) { if (!idle.includes(fn)) idle.push(fn); } else fn(); },
     get sound() { return soundOn; },
     // quiet: set from the saved settings at start-up, without the click.
     setSound(on, quiet) { soundOn = on !== false; if (soundOn && !quiet) click(); },

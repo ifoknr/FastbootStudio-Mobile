@@ -288,6 +288,10 @@ nav.ltabs svg { width: 18px; height: 18px; fill: none; stroke: currentColor; str
 .slide.live .knob, .slide.live .sfill, .slide.live .slbl { transition: none; }
 .slide.live .knob { transform: translateX(var(--x)) scale(.97); }
 .slide.off { opacity: .45; }
+/* A tap on the knob shows which way it goes. */
+.slide.nudge .knob { animation: nudge 600ms var(--e-spring); }
+@keyframes nudge { 0%, 100% { transform: translateX(0); } 35% { transform: translateX(calc(18px * var(--d, 1))); } 65% { transform: translateX(calc(-4px * var(--d, 1))); } }
+[dir=rtl] .slide .knob { --d: -1; }
 .slide.off .knob { cursor: default; }
 .slide.done .sfill { width: 100%; background: var(--accent); }
 .slide.done .sdone { opacity: 1; }
