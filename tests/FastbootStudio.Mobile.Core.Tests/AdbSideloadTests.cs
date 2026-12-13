@@ -27,6 +27,10 @@ namespace FastbootStudio.Mobile.Core.Tests
         public List<long> Ask;
         /// <summary>After this many requests the cable comes out.</summary>
         public int UnplugAfter = int.MaxValue;
+        /// <summary>After this many requests the recovery is busy (installing) and asks for nothing more.</summary>
+        public int SilentAfter = int.MaxValue;
+        /// <summary>A read waits its whole timeout when nothing comes, as a USB read does.</summary>
+        public bool BlockingReads;
         public bool BadChecksum, RequestBeforeOkay;
         public Action<long> OnBlock;
 
@@ -161,6 +165,8 @@ namespace FastbootStudio.Mobile.Core.Tests
                 toHost.Clear();
                 return;
             }
+            if (Served.Count >= SilentAfter)
+                return;
             got = 0;
             if (next >= Ask.Count)
             {
@@ -176,7 +182,11 @@ namespace FastbootStudio.Mobile.Core.Tests
         public int Read(byte[] buffer, int offset, int count, int timeoutMs)
         {
             if (gone || toHost.Count == 0)
+            {
+                if (BlockingReads)
+                    Thread.Sleep(timeoutMs);
                 return 0;
+            }
             int n = Math.Min(Math.Min(count, ReadAtMost), toHost.Count);
             for (int i = 0; i < n; i++)
                 buffer[offset + i] = toHost.Dequeue();
@@ -186,6 +196,33 @@ namespace FastbootStudio.Mobile.Core.Tests
 
     public class AdbSideloadTests
     {
+        [Fact]
+        public void Cancelling_while_the_recovery_is_silent_does_not_wait_for_its_long_timeout()
+        {
+            byte[] zip = Package(3 * AdbSideload.BlockSize);
+            FakeRecovery phone = new FakeRecovery { Zip = zip, SilentAfter = 1, BlockingReads = true };
+            AdbSideload adb = new AdbSideload(phone) { ReplyTimeoutMs = 2000, RequestTimeoutMs = 10 * 60 * 1000, SliceMs = 100 };
+            adb.Connect();
+            using CancellationTokenSource stop = new CancellationTokenSource(300);
+            System.Diagnostics.Stopwatch took = System.Diagnostics.Stopwatch.StartNew();
+            Assert.ThrowsAny<OperationCanceledException>(() => adb.Send(new MemoryStream(zip), zip.Length, null, stop.Token));
+            Assert.True(took.ElapsedMilliseconds < 3000, "waited " + took.ElapsedMilliseconds + " ms");
+            Assert.True(phone.Closed, "the recovery was told");
+        }
+
+        [Fact]
+        public void A_silent_recovery_still_times_out_after_the_whole_wait_read_in_pieces()
+        {
+            byte[] zip = Package(3 * AdbSideload.BlockSize);
+            FakeRecovery phone = new FakeRecovery { Zip = zip, SilentAfter = 1, BlockingReads = true };
+            AdbSideload adb = new AdbSideload(phone) { ReplyTimeoutMs = 2000, RequestTimeoutMs = 700, SliceMs = 100 };
+            adb.Connect();
+            System.Diagnostics.Stopwatch took = System.Diagnostics.Stopwatch.StartNew();
+            AdbException e = Assert.Throws<AdbException>(() => adb.Send(new MemoryStream(zip), zip.Length));
+            Assert.Equal("no-reply", e.Code);
+            Assert.InRange(took.ElapsedMilliseconds, 600, 5000);
+        }
+
         static byte[] Package(int length) => Enumerable.Range(0, length).Select(i => (byte)(i * 131 + i / 251)).ToArray();
 
         static AdbSideload Client(FakeRecovery phone, RSA key = null, int maxData = AdbSideload.MaxDataLimit) =>

@@ -57,6 +57,9 @@ namespace FastbootStudio.Mobile.Core
         /// <summary>How long to wait for a reply to a command, for the person to allow the key on the phone, and for the recovery's next request (it can be busy installing for minutes).</summary>
         public int ReplyTimeoutMs = 10000, ApprovalTimeoutMs = 60000, RequestTimeoutMs = 15 * 60 * 1000;
 
+        /// <summary>A long wait is read in pieces this long, with a look at the cancel between them: cancelling never waits for the whole of it.</summary>
+        public int SliceMs = 1000;
+
         /// <param name="key">The app's own adb key, for a recovery that asks who is connecting; null when there is none (most recoveries do not ask).</param>
         /// <param name="maxData">The largest message this side reads in one piece (a USB stack may allow less than <see cref="MaxDataLimit"/>).</param>
         public AdbSideload(IAdbTransport transport, RSA key = null, string keyName = "FastbootStudio", int maxData = MaxDataLimit)
@@ -229,7 +232,7 @@ namespace FastbootStudio.Mobile.Core
                 // A request is eight characters; they arrive as the data of one or more WRTE.
                 while (asked.Count < 8)
                 {
-                    Message m = Read(RequestTimeoutMs);
+                    Message m = Read(RequestTimeoutMs, () => Cancelled(cancel, local, remote));
                     if (m.Arg1 != local)
                         continue;
                     if (m.Command == Clse)
@@ -302,7 +305,7 @@ namespace FastbootStudio.Mobile.Core
                 at += n;
                 while (true)
                 {
-                    Message m = Read(ReplyTimeoutMs * 6);
+                    Message m = Read(ReplyTimeoutMs * 6, () => Cancelled(cancel, local, remote));
                     if (m.Arg1 != local)
                         continue;
                     if (m.Command == Okay)
@@ -355,9 +358,10 @@ namespace FastbootStudio.Mobile.Core
                 transport.Write(data, 0, data.Length);
         }
 
-        Message Read(int timeoutMs)
+        /// <param name="between">For a long wait: called between the pieces it is read in (throws to stop waiting).</param>
+        Message Read(int timeoutMs, Action between = null)
         {
-            byte[] header = Exactly(HeaderSize, timeoutMs);
+            byte[] header = Exactly(HeaderSize, timeoutMs, between);
             Message m = new Message
             {
                 Command = BitConverter.ToUInt32(header, 0), Arg0 = BitConverter.ToUInt32(header, 4), Arg1 = BitConverter.ToUInt32(header, 8),
@@ -373,15 +377,28 @@ namespace FastbootStudio.Mobile.Core
         }
 
         /// <summary>A USB read hands over what one transfer brought, which may be less than asked for: read until all is in.</summary>
-        byte[] Exactly(int count, int timeoutMs)
+        byte[] Exactly(int count, int timeoutMs, Action between = null)
         {
             byte[] buffer = new byte[count];
+            System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();
             for (int got = 0; got < count;)
             {
-                int n = transport.Read(buffer, got, count - got, timeoutMs);
-                if (n <= 0)
+                long left = timeoutMs - waited.ElapsedMilliseconds;
+                int slice = between == null ? timeoutMs : (int)Math.Max(1, Math.Min(SliceMs, left));
+                long before = waited.ElapsedMilliseconds;
+                int n = transport.Read(buffer, got, count - got, slice);
+                if (n > 0)
+                {
+                    got += n;
+                    continue;
+                }
+                if (between == null || waited.ElapsedMilliseconds >= timeoutMs)
                     throw new AdbException("no-reply");
-                got += n;
+                // A link that answers "nothing" at once is not waited on in a tight loop: the rest of the piece is slept.
+                long early = slice - (waited.ElapsedMilliseconds - before);
+                if (early > 0)
+                    Thread.Sleep((int)Math.Min(early, Math.Max(0, timeoutMs - waited.ElapsedMilliseconds)));
+                between();
             }
             return buffer;
         }
