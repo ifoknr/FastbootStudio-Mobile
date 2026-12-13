@@ -23,9 +23,8 @@ two taps, or rescue another phone over a USB cable, and let the app check every 
 which phone it came from, what kind of image it is, which kernel it carries and whether its
 SHA-256 still matches.
 
-> ✅ **v1.0.0, the first stable version.** Tested on real phones. Keep a backup anyway, and
-> [tell us](#help) about anything that looks wrong. If you have the beta, the app offers you this
-> version as an update.
+> ✅ **Stable since v1.0.0;** the newest version is always in [Releases](https://github.com/ifoknr/FastbootStudio-Mobile/releases).
+> Tested on real phones. Keep a backup anyway, and [tell us](#help) about anything that looks wrong.
 
 <a id="install"></a>
 ## Install
@@ -62,7 +61,8 @@ critical and full backups for you.
 Pick an image from your backups or any `.img` / `.zip`, the partition (boot, init_boot,
 vendor_boot, dtbo, vbmeta, vbmeta_system, recovery) and the slot. The check runs at once and
 says in plain words what it found. Every flash asks first, naming the partition and the slot,
-and the current partition is backed up before it is written. While it runs, a notification keeps
+and is started with **Slide to Confirm**, never a stray tap; the current partition is backed up
+before it is written. If a write goes wrong, *Put the previous copy back* undoes it from that copy. While it runs, a notification keeps
 the job alive if you leave the app, and the page picks it up again when you come back. Before the
 first write after the app starts a short list shows what is ready and what is not (battery, root,
 bootloader, a backup, free space): a failure stops the write, a warning asks for a tick.
@@ -97,8 +97,8 @@ sent a zip (adb sideload). The recovery verifies and installs the package itself
 not been tried on every recovery yet.
 
 ### ⚙️ More
-Settings (theme, language, backup before flashing, read-back check, minimum battery, developer
-mode, updates), the log (copy it, save it, or save a support archive with the device details), and About. The Device page copies the
+Settings (theme, language, text size, the soft button sound, backup before flashing, read-back
+check, minimum battery, developer mode, updates), the log (copy it, save it, or save a support archive with the device details), and About. The Device page copies the
 phone's details for a support message.
 
 </td>

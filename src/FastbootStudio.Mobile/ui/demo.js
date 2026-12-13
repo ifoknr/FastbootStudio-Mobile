@@ -159,7 +159,7 @@
     },
     'companion.bundle': () => ({ file: '/sdcard/FastbootStudio/Reports/companion-report_20261019-090500.tar.gz' }),
     'update.check': a => (!a.force && !settings.autoUpdate) ? { skipped: true }
-      : { installed: '1.0.0', latest: q.get('upd') || '1.0.0', newer: !!q.get('upd'), page: 'https://github.com/ifoknr/FastbootStudio-Mobile/releases/tag/v' + (q.get('upd') || '1.0.0') },
+      : { installed: '1.3.0', latest: q.get('upd') || '1.3.0', newer: !!q.get('upd'), page: 'https://github.com/ifoknr/FastbootStudio-Mobile/releases/tag/v' + (q.get('upd') || '1.3.0') },
     'backup.list': () => root ? backups : [],
     'backup.create': async () => {
       for (const p of ['boot_a', 'init_boot_a', 'vendor_boot_a', 'dtbo_a', 'vbmeta_a', 'vbmeta_system_a']) await new Promise(r => setTimeout(() => { window.fbsEvent('progress', { line: 'backup ' + p }); r(); }, 250));
