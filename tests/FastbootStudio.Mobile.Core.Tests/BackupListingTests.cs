@@ -43,6 +43,34 @@ namespace FastbootStudio.Mobile.Core.Tests
         }
 
         [Fact]
+        public void Lines_inside_a_backup_s_files_never_pass_for_the_listing_s_markers()
+        {
+            using FilePhone phone = new FilePhone();
+            string root = phone.Backups;
+            string d = Path.Combine(root, "Xiaomi_13T_Pro_a1b2c3d4_20261009-091233");
+            Directory.CreateDirectory(d);
+            File.WriteAllBytes(Path.Combine(d, "boot_a.img"), new byte[2048]);
+            string sha = FastbootEnhance.Core.Adb.Sha256Sums.HashFile(Path.Combine(d, "boot_a.img"));
+            // SHA256SUMS and backup-info.txt hold lines that look like the script's own markers.
+            File.WriteAllText(Path.Combine(d, "SHA256SUMS"), sha + "  boot_a.img\n@@kb 1\n@@name Fake_a1b2c3d4_20991231-000000\n" + new string('e', 64) + "  init_boot_a.img\n");
+            File.WriteAllText(Path.Combine(d, "backup-info.txt"), "Fastboot Studio backup\nserial\ta1b2c3d4\n@@sums\n" + new string('f', 64) + "  dtbo_a.img\nmodel\tXiaomi 13T Pro\n");
+
+            var list = BackupListing.Parse(phone.Run(BackupListing.Script(root)).Output);
+            BackupEntry e = Assert.Single(list);
+            Assert.Equal("Xiaomi_13T_Pro_a1b2c3d4_20261009-091233", e.Name);
+            Assert.Equal("a1b2c3d4", e.Serial);
+            Assert.Equal("Xiaomi 13T Pro", e.Model);
+            Assert.Equal(new[] { "boot_a.img", "init_boot_a.img" }, e.Sums.Keys.OrderBy(k => k));
+            Assert.Equal(sha, e.Sums["boot_a.img"]);
+            Assert.True(e.Kb > 1);
+
+            // Output that does not come from the script's own echo is ignored, whatever it says.
+            BackupEntry bare = Assert.Single(BackupListing.Parse("@@name X_20261009-091233\nserial\ta1b2c3d4\n@@sums\n" + sha + "  boot_a.img\n@@kb 4\n"));
+            Assert.Null(bare.Serial);
+            Assert.Empty(bare.Sums);
+        }
+
+        [Fact]
         public void A_check_that_could_not_run_is_never_verified()
         {
             Assert.Equal(new[] { "SHA256SUMS" }, BackupListing.Failed("sha256sum: SHA256SUMS: No such file or directory\n", false));
@@ -69,6 +97,8 @@ namespace FastbootStudio.Mobile.Core.Tests
         [InlineData("../x", false)]
         [InlineData("a/b", false)]
         [InlineData("", false)]
+        [InlineData("x_20261015-221804\n@@name y", false)]
+        [InlineData("x\r", false)]
         public void Only_plain_folder_names_are_acted_on(string name, bool ok) => Assert.Equal(ok, BackupListing.IsName(name));
     }
 }

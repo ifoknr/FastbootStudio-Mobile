@@ -35,11 +35,12 @@ namespace FastbootStudio.Mobile.Core
     {
         /// <summary>
         /// Lists every finished backup under the root, newest first. Hidden .partial- folders are
-        /// not matched by the glob, so a backup still being written never shows.
+        /// not matched by the glob, so a backup still being written never shows. Every line read
+        /// from a file starts with "|", so a file that holds "@@name ..." cannot pass for a marker.
         /// </summary>
         public static string Script(string root) =>
             "for d in " + Sh.Q(root) + "/*/; do [ -d \"$d\" ] || continue; n=${d%/}; n=${n##*/}; echo \"@@name $n\"; "
-            + "head -n 12 \"$d/backup-info.txt\" 2>/dev/null; echo '@@sums'; cat \"$d/SHA256SUMS\" 2>/dev/null; "
+            + "head -n 12 \"$d/backup-info.txt\" 2>/dev/null | sed 's/^/|/'; echo '@@sums'; cat \"$d/SHA256SUMS\" 2>/dev/null | sed 's/^/|/'; "
             + "echo \"@@kb $(du -sk \"$d\" | cut -f1)\"; done";
 
         public static List<BackupEntry> Parse(string output)
@@ -75,11 +76,15 @@ namespace FastbootStudio.Mobile.Core
                     sums = false;
                     continue;
                 }
-                if (sums) { sumLines.Add(raw); continue; }
-                int tab = raw.IndexOf('\t');
+                // What came from a file starts with "|"; anything else is neither a marker nor a file's line.
+                if (!raw.StartsWith("|", StringComparison.Ordinal))
+                    continue;
+                string line = raw.Substring(1);
+                if (sums) { sumLines.Add(line); continue; }
+                int tab = line.IndexOf('\t');
                 if (tab <= 0) continue;
-                string value = raw.Substring(tab + 1).Trim();
-                switch (raw.Substring(0, tab))
+                string value = line.Substring(tab + 1).Trim();
+                switch (line.Substring(0, tab))
                 {
                     case "serial": current.Serial = value; break;
                     case "model": current.Model = value; break;
@@ -94,9 +99,10 @@ namespace FastbootStudio.Mobile.Core
             return list.Where(b => IsName(b.Name)).OrderByDescending(b => b.Name.Length >= 15 ? b.Name.Substring(b.Name.Length - 15) : b.Name).ToList();
         }
 
-        /// <summary>A folder name the app may act on: no path, nothing hidden.</summary>
+        /// <summary>A folder name the app may act on: no path, nothing hidden, no line breaks or other control characters.</summary>
         public static bool IsName(string name) =>
-            !string.IsNullOrEmpty(name) && !name.StartsWith(".", StringComparison.Ordinal) && name.IndexOf('/') < 0 && name != "..";
+            !string.IsNullOrEmpty(name) && !name.StartsWith(".", StringComparison.Ordinal) && name.IndexOf('/') < 0 && name != ".."
+            && !name.Any(char.IsControl);
 
         /// <summary>"sha256sum -c" output: the files reported FAILED (changed, missing or unreadable).</summary>
         public static List<string> Failed(string checkOutput) =>
