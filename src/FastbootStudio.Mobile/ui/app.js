@@ -831,36 +831,107 @@ function setGo(off) {
   const s = go.closest('.slide');
   if (s) s.classList.toggle('off', off);
 }
+// render() asks for one draw in the next frame, so a burst of events (steps, bytes sent) draws
+// once; while a finger holds a Slide to Confirm the draw waits, or the slide would reset under it.
+let frame = 0;
 function render() {
+  if (!st.ready || frame) return;
+  frame = requestAnimationFrame(() => { frame = 0; fx.whenSettled(draw); });
+}
+
+// The page, the sheet and the toast are three layers. A layer whose HTML did not change is left as
+// it is; one that changed is updated in place where its parts are the same (the run page's steps, a
+// sheet's progress), so the focus, a half-typed name with the keyboard's IME, and the scroll stay.
+const layer = k => root.querySelector(`.lay[data-l=${k}]`);
+const sameNode = (a, b) => a.nodeType === b.nodeType && a.nodeName === b.nodeName &&
+  (a.nodeType !== 1 || (a.id === b.id && a.getAttribute('data-k') === b.getAttribute('data-k')));
+function morph(o, n) {
+  if (o.nodeType !== 1) { if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue; return; }
+  // A sheet whose slide has completed is closing: it stays as it was confirmed (the name box locked).
+  if (o.classList.contains('sheet') && o.querySelector('.slide.done')) return;
+  for (const at of [...o.attributes]) if (!n.hasAttribute(at.name)) o.removeAttribute(at.name);
+  for (const at of [...n.attributes]) if (o.getAttribute(at.name) !== at.value) o.setAttribute(at.name, at.value);
+  kids(o, n);
+}
+function kids(o, n) {
+  const on = [...o.childNodes], nn = [...n.childNodes];
+  nn.forEach((c, i) => {
+    const x = on[i];
+    if (!x) o.appendChild(c);
+    else if (sameNode(x, c)) morph(x, c);
+    else o.replaceChild(c, x);
+  });
+  on.slice(nn.length).forEach(x => x.remove());
+}
+const drawn = new WeakMap();
+function put(el, html, inPlace) {
+  if (drawn.get(el) === html) return false;
+  drawn.set(el, html);
+  if (!inPlace) { el.innerHTML = html; return true; }
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  kids(el, tpl.content);
+  return true;
+}
+// Which control had the focus, to find it again in a layer drawn anew.
+function focusKey(el) {
+  if (!el || el === document.body || !root.contains(el)) return null;
+  const q = (k, v) => `[${k}="${CSS.escape(v)}"]`;
+  if (el.id) return '#' + CSS.escape(el.id);
+  if (el.dataset.in) return q('data-in', el.dataset.in);
+  if (el.dataset.act) return q('data-act', el.dataset.act) + (el.dataset.v != null ? q('data-v', el.dataset.v) : '') + (el.dataset.k ? q('data-k', el.dataset.k) : '');
+  if (el.classList.contains('sheet')) return '.sheet';
+  return null;
+}
+let opener = null, pressed = null;
+function draw() {
   if (!st.ready) return;
+  if (!layer('page')) root.innerHTML = '<div class="lay" data-l="page"></div><div class="lay" data-l="sheet"></div><div class="lay" data-l="toast"></div>';
+  const pageL = layer('page'), sheetL = layer('sheet'), toastL = layer('toast');
   const view = st.tab + '/' + (st.page || '');
-  const main = root.querySelector('main');
+  const main = pageL.querySelector('main');
   const scroll = main && view === lastView ? main.scrollTop : 0;
-  const sheetEl = root.querySelector('.sheet');
-  const sheetScroll = sheetEl ? sheetEl.scrollTop : 0;
-  const typedEl = root.querySelector('[data-in=typed]');
+  const sheetEl = sheetL.querySelector('.sheet');
+  const typedEl = sheetL.querySelector('[data-in=typed]');
   const typed = typedEl ? typedEl.value : null, typedFocus = typedEl && document.activeElement === typedEl;
+  const fk = focusKey(document.activeElement);
+  // The control that opened a sheet gets the focus back when the sheet closes.
+  if (st.sheet && !sheetEl) opener = fk || pressed;
   fx.pre(root);
-  root.innerHTML = P[st.tab]() + (st.sheet ? S[st.sheet.type](st.sheet) : '') + (st.copying ? copyingToast(st.copying) : st.toast ? `<div class="toast" role="status" aria-live="polite">${svg('check')}<span>${st.toast}</span></div>` : '');
-  const m = root.querySelector('main');
-  if (m) m.scrollTop = scroll;
-  const sh = root.querySelector('.sheet');
-  if (sh) sh.scrollTop = sheetScroll;
-  // A sheet that has just opened takes the focus, so a screen reader or a keyboard starts inside it.
-  if (sh && !sheetEl && sh.focus) sh.focus();
+  const samePage = view === lastView;
+  put(pageL, P[st.tab](), samePage);
+  put(sheetL, st.sheet ? S[st.sheet.type](st.sheet) : '', true);
+  put(toastL, st.copying ? copyingToast(st.copying) : st.toast ? `<div class="toast" role="status" aria-live="polite">${svg('check')}<span>${st.toast}</span></div>` : '', true);
+  // The page behind an open sheet is out of reach: no focus, no touch, not read out.
+  pageL.inert = !!st.sheet;
+  if (st.sheet) pageL.setAttribute('aria-hidden', 'true'); else pageL.removeAttribute('aria-hidden');
+  const m = pageL.querySelector('main');
+  if (m && m !== main) m.scrollTop = scroll;
+  const sh = sheetL.querySelector('.sheet');
   // A re-render (a toast, a step) keeps what was typed on the warning sheet.
-  const typedNew = root.querySelector('[data-in=typed]');
-  if (typedNew && typed != null) {
-    typedNew.value = typed;
-    setGo(typed.trim() !== st.sheet.check.typed);
-    if (typedFocus) typedNew.focus();
+  const typedNew = sheetL.querySelector('[data-in=typed]');
+  if (typedNew && typedNew !== typedEl && typed != null) typedNew.value = typed;
+  if (typedNew && st.sheet && st.sheet.check) setGo(typedNew.value.trim() !== st.sheet.check.typed);
+  // The focus: a sheet that has just opened takes it, so a screen reader or a keyboard starts inside
+  // it; a control drawn anew gets it back; a closed sheet gives it back to what opened it.
+  const lost = !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected;
+  if (sh && sh !== sheetEl) {
+    const again = sheetEl && fk && sh.querySelector(fk);
+    (typedFocus && typedNew) ? typedNew.focus() : again ? again.focus({ preventScroll: true }) : sh.focus();
+  } else if (lost) {
+    const again = fk && root.querySelector(fk);
+    const back = !sh && sheetEl && opener && pageL.querySelector(opener);
+    if (again && !again.closest('[inert]')) again.focus({ preventScroll: true });
+    else if (sh) sh.focus();
+    else if (back) back.focus({ preventScroll: true });
   }
+  if (!sh) opener = null;
   // Pages to the right of the last one slide in from that side; a page inside a tab comes in forward.
   const order = v => { const [tb, pg] = v.split('/'); return navItems().findIndex(([k]) => k === tb) * 10 + (pg ? 1 : 0); };
   const toastNew = st.toast && st.toast !== lastToast;
   lastToast = st.toast;
   fx.post(root, view, lastView, lastView ? Math.sign(order(view) - order(lastView)) : 0);
-  const tEl = root.querySelector('.toast');
+  const tEl = toastL.querySelector('.toast');
   if (tEl && toastNew && !fx.rm()) tEl.animate([{ opacity: 0, transform: 'translateY(12px) scale(0.96)' }, { opacity: 1, transform: 'none' }], { duration: 380, easing: fx.SPRING });
   lastView = view;
 }
@@ -1439,6 +1510,7 @@ function recheck() {
 root.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
+  if (!st.sheet) pressed = focusKey(el);
   const f = actions[el.dataset.act];
   if (f) f(el);
 });

@@ -59,6 +59,9 @@ svg { flex: none; }
 /* A faint Ghosty pattern behind every page. */
 .app::before { content: ""; position: absolute; inset: 0; background: var(--pat) 0 0 / 240px 240px repeat; opacity: var(--patop); pointer-events: none; z-index: 0; }
 .app > * { position: relative; z-index: 1; }
+/* The page, the sheet and the toast are drawn into three layers (app.js draw) that make no box. */
+.app > .lay { display: contents; }
+.app > :where(.lay) > * { position: relative; z-index: 1; }
 
 /* Top bar */
 header { display: flex; align-items: center; gap: 12px; padding: 14px 16px 8px; flex: none; }
