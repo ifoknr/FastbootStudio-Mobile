@@ -484,7 +484,7 @@ function failBody(r, stepHtml) {
   // The partition may hold part of the new image: a write that started, or a kernel installer that changed it before failing.
   const written = r.outcome && (r.outcome.written || r.outcome.touched || (r.kind === 'kernel' && r.outcome.changed));
   const code = String(r.error || '').split(':')[0];
-  const note = r.kind === 'otg' ? (code === 'cancelled' ? M.otgCancelled() : code === 'usb-gone' ? M.otgGone() : t('الجوال الموصول ما زال في fastboot. تقدر تحاول مرة ثانية.', 'The connected phone is still in fastboot; you can try again.'))
+  const note = r.kind === 'otg' ? (code === 'cancelled' ? M.otgCancelled() : code === 'usb-gone' ? M.otgGone() : code === 'otg-flash-failed' ? M.otgFlashFailed() : M.otgRetry())
     : written ? (r.backup ? t('القسم ممكن تغيّر كله أو جزء منه. لا تعيد التشغيل: رجّع النسخة القديمة الحين.', 'The partition may be changed, all or part of it. Do not restart: put the previous copy back now.')
       : t('القسم ممكن تغيّر كله أو جزء منه، وما فيه نسخة قبل التفليش. لا تعيد التشغيل: رجّع نسخة من صفحة النسخ، أو من برنامج الويندوز.', 'The partition may be changed, all or part of it, and there is no copy from before. Do not restart: put a backup back from the Backups page, or from the Windows app.'))
     : r.kind === 'backup' ? t('ما انحفظ شي ناقص.', 'Nothing half-written was kept.')

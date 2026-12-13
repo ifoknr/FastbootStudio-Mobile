@@ -4,7 +4,7 @@
 // &sizes=0: an OTG bootloader that gives no partition sizes; &silent=1: one that restarts without answering.
 // &pf=pass|warn|fail|drain: the list before the first write (drain: the battery is low once a write job ran); &refuse=1: a backup the whole-restore refuses; &rfail=1: a restore that stops
 // at its second partition; &otg=side: a phone in recovery sideload on the cable; &sfail=1: a recovery that refuses the package.
-// &ffail=1: a flash whose read-back does not match.
+// &ffail=1: a flash whose read-back does not match; &ofail=1|flash: an OTG write that fails before or after flash: was sent.
 // &stopped=1: the app was closed in the middle of a flash before it started again;
 // &resume=1: the page comes back to a flash already running; &space=low: no room for a backup; &slow=1: a slow OTG send, to cancel.
 
@@ -273,6 +273,9 @@
         if (otgStop && s < 64) { otgPhone = null; throw 'cancelled'; }
       }
       if (q.get('hold') === 'otg') await new Promise(() => {});
+      // &ofail=flash: the bootloader fails after flash: was sent (the link is closed); &ofail=1: it refuses before.
+      if (q.get('ofail') === 'flash') { otgPhone = null; throw 'otg-flash-failed: FAILED (remote: write timeout)'; }
+      if (q.get('ofail') === '1') { otgPhone = null; throw 'otg-failed: FAILED (remote: not allowed)'; }
       return { partition: p.partition, sha256: p.check.sha256 };
     },
     'otg.cancel': () => { otgStop = true; return { cancelled: true }; },

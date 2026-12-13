@@ -277,20 +277,30 @@ namespace FastbootStudio.Mobile.Native
                 string serial;
                 try { serial = Clean(client.TryGetVar("serialno")); }
                 catch (FastbootException) { serial = null; }
-                if (serial != null && serial != Phone.Serial)
+                // A bootloader that does not answer the serial now: the USB descriptor names the phone; with neither, nothing is sent.
+                if (serial == null)
+                    try { serial = Clean(device?.SerialNumber); } catch (Java.Lang.SecurityException) { }
+                if (serial == null)
+                    throw new BridgeError("no-serial");
+                if (serial != Phone.Serial)
                     throw new BridgeError("serial-mismatch");
                 CancellationTokenSource stop = new CancellationTokenSource();
+                // Once the first byte is sent, the bootloader and the app may disagree on where they are: the
+                // connection is closed on any failure after it. Once flash: is sent, the partition may be partly written.
+                bool downloadStarted = false, flashSent = false;
                 try
                 {
                     Log.Add("otg: send " + Path.GetFileName(path) + " " + length + " bytes to " + Phone.Serial);
                     sending = stop;
                     if (unplugged)
                         throw new BridgeError("usb-gone");
+                    downloadStarted = true;
                     using (FileStream file = File.OpenRead(path))
                         client.Download(file, length, sent => progress?.Invoke(sent, length), stop.Token);
                     // From here the bootloader writes: that is not stopped half-way.
                     sending = null;
                     Log.Add("otg: flash:" + partition);
+                    flashSent = true;
                     client.Flash(partition);
                     foreach (string info in client.Info)
                         Log.Add("otg: " + info);
@@ -304,15 +314,16 @@ namespace FastbootStudio.Mobile.Native
                     CloseLocked();
                     throw new BridgeError(gone ? "usb-gone" : "cancelled");
                 }
-                catch (FastbootException e)
+                catch (Exception e) when (e is FastbootException || e is IOException)
                 {
-                    Log.Add("otg: failed " + e.Message);
-                    if (unplugged)
-                    {
+                    Log.Add("otg: failed " + (flashSent ? "after flash:" : downloadStarted ? "while sending" : "before sending") + ": " + e.Message);
+                    bool gone = unplugged;
+                    if (downloadStarted)
                         CloseLocked();
-                        throw new BridgeError("usb-gone");
-                    }
-                    throw new BridgeError("otg-failed: " + e.Message);
+                    // The bootloader may have written part of the image (or all of it) before it failed or the cable went.
+                    if (flashSent)
+                        throw new BridgeError("otg-flash-failed: " + e.Message);
+                    throw new BridgeError(gone ? "usb-gone" : "otg-failed: " + e.Message);
                 }
                 finally
                 {
