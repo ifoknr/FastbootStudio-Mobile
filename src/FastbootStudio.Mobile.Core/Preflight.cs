@@ -7,7 +7,10 @@ namespace FastbootStudio.Mobile.Core
     /// <summary>What the app knows right before the first write of a session.</summary>
     public sealed class PreflightFacts
     {
-        /// <summary>"image", "kernel", "restore" (this phone, as root), or "otg", "sideload" (another phone on the cable).</summary>
+        /// <summary>
+        /// "image", "kernel", "restore" (this phone, as root), "rollback" (this phone: putting back
+        /// the copy the last job took before it wrote), or "otg", "sideload" (another phone on the cable).
+        /// </summary>
         public string Kind { get; set; }
 
         /// <summary>This phone's battery, 0-100, or -1 when unknown.</summary>
@@ -35,6 +38,13 @@ namespace FastbootStudio.Mobile.Core
         public string OtgSerial { get; set; }
 
         public bool OtherPhone => Kind == "otg" || Kind == "sideload";
+
+        /// <summary>
+        /// Putting back what the last job overwrote: no backup is taken first (it would copy what
+        /// failed), so no room is needed for one, and a low battery is a warning the person may
+        /// accept rather than a stop, since waiting leaves the phone as the failed job left it.
+        /// </summary>
+        public bool Rollback => Kind == "rollback";
     }
 
     public sealed class PreflightItem
@@ -52,41 +62,71 @@ namespace FastbootStudio.Mobile.Core
     }
 
     /// <summary>
-    /// The rule for one run of the app: the list is shown before the first write, and once it
-    /// has passed (nothing failed, the warnings ticked) it is not shown again until the app
-    /// starts anew. A failure always brings it back, and takes the pass away until it is
-    /// read again. No write happens before a pass.
+    /// The rule for one run of the app, kind by kind (a flash of this phone, a kernel, a
+    /// restore, a rollback, a flash or a sideload over the cable): the list is shown before the
+    /// first write of that kind, and once it has passed (nothing failed, the warnings ticked) it
+    /// is not shown again until the app starts anew, as long as it says nothing new. A failure
+    /// always brings it back, and takes the pass away until it is read again; so does a warning
+    /// that was not on the list the person accepted (the backup before flashing turned off since).
+    /// No write happens before a pass.
     /// </summary>
     public sealed class PreflightSession
     {
         readonly object gate = new object();
-        bool passed;
+        // For each kind that passed: the warnings the person ticked for it.
+        readonly Dictionary<string, HashSet<string>> passed = new Dictionary<string, HashSet<string>>(System.StringComparer.Ordinal);
 
-        /// <summary>A write may go ahead: the list passed in this run of the app, and nothing has failed since.</summary>
-        public bool MayWrite { get { lock (gate) return passed; } }
-
-        /// <summary>Whether the list has to be shown now, for what it says at this moment.</summary>
-        public bool Needed(IEnumerable<PreflightItem> items)
-        {
-            lock (gate)
-            {
-                if (Preflight.Blocked(items))
-                    passed = false;
-                return !passed;
-            }
-        }
+        /// <summary>A warning as the person saw it: its code and its case ("backup:none", "bootloader:unknown").</summary>
+        public static string Key(PreflightItem item) => item.Code + ":" + (item.Values.Length > 0 ? item.Values[0] : "");
 
         /// <summary>
-        /// The person read the list and goes on. False (and no pass) when something on it fails,
-        /// or when it has warnings and they were not ticked.
+        /// A write of this kind may go ahead: its list passed in this run of the app, nothing on
+        /// it fails now, and every warning it shows now was among those accepted.
         /// </summary>
-        public bool Acknowledge(IEnumerable<PreflightItem> items, bool warningsAccepted)
+        public bool MayWrite(string kind, IEnumerable<PreflightItem> now)
+        {
+            lock (gate)
+                return Holds(kind, now.ToList());
+        }
+
+        bool Holds(string kind, List<PreflightItem> now)
+        {
+            if (kind == null || !passed.TryGetValue(kind, out HashSet<string> accepted) || Preflight.Blocked(now))
+                return false;
+            return now.Where(i => i.Level == "warn").All(i => accepted.Contains(Key(i)));
+        }
+
+        /// <summary>Whether the list of this kind has to be shown now, for what it says at this moment.</summary>
+        public bool Needed(string kind, IEnumerable<PreflightItem> items)
         {
             lock (gate)
             {
                 List<PreflightItem> list = items.ToList();
-                passed = !Preflight.Blocked(list) && (Preflight.AllPass(list) || warningsAccepted);
-                return passed;
+                bool holds = Holds(kind, list);
+                if (!holds && kind != null)
+                    passed.Remove(kind);
+                return !holds;
+            }
+        }
+
+        /// <summary>
+        /// The person read the list of this kind and goes on. False (and no pass) when something
+        /// on it fails, or when it has warnings and they were not ticked.
+        /// </summary>
+        public bool Acknowledge(string kind, IEnumerable<PreflightItem> items, bool warningsAccepted)
+        {
+            lock (gate)
+            {
+                if (kind == null)
+                    return false;
+                List<PreflightItem> list = items.ToList();
+                if (Preflight.Blocked(list) || !(Preflight.AllPass(list) || warningsAccepted))
+                {
+                    passed.Remove(kind);
+                    return false;
+                }
+                passed[kind] = new HashSet<string>(list.Where(i => i.Level == "warn").Select(Key), System.StringComparer.Ordinal);
+                return true;
             }
         }
     }
@@ -105,7 +145,7 @@ namespace FastbootStudio.Mobile.Core
             if (f.Battery < 0)
                 items.Add(new PreflightItem("battery", "warn", "unknown", "", min, power));
             else if (f.Battery < f.MinBattery)
-                items.Add(new PreflightItem("battery", "fail", "low", level, min, power));
+                items.Add(new PreflightItem("battery", f.Rollback ? "warn" : "fail", "low", level, min, power));
             else
                 items.Add(new PreflightItem("battery", "pass", "ok", level, min, power));
 
@@ -124,6 +164,13 @@ namespace FastbootStudio.Mobile.Core
             items.Add(f.Root ? new PreflightItem("root", "pass", "ok") : new PreflightItem("root", "fail", "none"));
             items.Add(f.Unlocked == true ? new PreflightItem("bootloader", "pass", "unlocked")
                 : new PreflightItem("bootloader", "warn", f.Unlocked == false ? "locked" : "unknown"));
+
+            // Putting back the copy from before: that copy is the backup, and nothing is copied first.
+            if (f.Rollback)
+            {
+                items.Add(new PreflightItem("backup", "pass", "rollback"));
+                return items;
+            }
 
             // A backup from today, or one about to be taken by itself; with neither, the person says so with a tick.
             if (f.BackupToday)

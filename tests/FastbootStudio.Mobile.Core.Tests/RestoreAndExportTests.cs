@@ -242,6 +242,25 @@ namespace FastbootStudio.Mobile.Core.Tests
         }
 
         [Fact]
+        public void Putting_back_the_copy_from_before_takes_no_backup_and_a_low_battery_only_warns()
+        {
+            PreflightFacts f = Good("rollback");
+            f.BackupFirst = true; f.FreeBytes = 1;
+            List<PreflightItem> items = Preflight.Evaluate(f);
+            Assert.Equal(new[] { "battery", "root", "bootloader", "backup" }, items.Select(i => i.Code));
+            Assert.Equal(new[] { "rollback" }, items.Single(i => i.Code == "backup").Values);
+            Assert.True(Preflight.AllPass(items));
+            f.Battery = 12;
+            Assert.Equal("warn", Level(Preflight.Evaluate(f), "battery"));
+            Assert.False(Preflight.Blocked(Preflight.Evaluate(f)));
+            // Without root it still cannot be done, and an ordinary flash still stops at a low battery.
+            f.Root = false;
+            Assert.True(Preflight.Blocked(Preflight.Evaluate(f)));
+            f = Good(); f.Battery = 12;
+            Assert.True(Preflight.Blocked(Preflight.Evaluate(f)));
+        }
+
+        [Fact]
         public void Another_phone_on_the_cable_is_judged_by_its_own_state()
         {
             List<PreflightItem> otg = Preflight.Evaluate(Good("otg"));
@@ -261,47 +280,80 @@ namespace FastbootStudio.Mobile.Core.Tests
 
     public class PreflightSessionTests
     {
-        static List<PreflightItem> Items(params string[] levels) => levels.Select((l, i) => new PreflightItem("item" + i, l)).ToList();
+        static List<PreflightItem> Items(params string[] levels) => levels.Select((l, i) => new PreflightItem("item" + i, l, "x")).ToList();
 
         [Fact]
         public void No_write_before_the_list_passed_and_then_it_is_not_shown_again()
         {
             PreflightSession s = new PreflightSession();
-            Assert.False(s.MayWrite);
-            Assert.True(s.Needed(Items("pass", "pass")));
-            Assert.True(s.Acknowledge(Items("pass", "pass"), false));
-            Assert.True(s.MayWrite);
-            // The rest of this run of the app: not shown again, also when a warning turns up later.
-            Assert.False(s.Needed(Items("pass", "pass")));
-            Assert.False(s.Needed(Items("pass", "warn")));
-            Assert.True(s.MayWrite);
+            Assert.False(s.MayWrite("image", Items("pass", "pass")));
+            Assert.True(s.Needed("image", Items("pass", "pass")));
+            Assert.True(s.Acknowledge("image", Items("pass", "pass"), false));
+            Assert.True(s.MayWrite("image", Items("pass", "pass")));
+            // The rest of this run of the app: not shown again while it says the same.
+            Assert.False(s.Needed("image", Items("pass", "pass")));
+            Assert.True(s.MayWrite("image", Items("pass")));
             // The app starts anew: it is shown again.
-            Assert.True(new PreflightSession().Needed(Items("pass")));
+            Assert.True(new PreflightSession().Needed("image", Items("pass")));
+        }
+
+        [Fact]
+        public void Each_kind_of_write_has_its_own_pass()
+        {
+            PreflightSession s = new PreflightSession();
+            Assert.True(s.Acknowledge("image", Items("pass"), false));
+            // A flash of this phone that passed says nothing about a phone on the cable, a kernel or a rollback.
+            Assert.False(s.MayWrite("otg", Items("pass")));
+            Assert.True(s.Needed("otg", Items("pass")));
+            Assert.True(s.Needed("kernel", Items("pass")));
+            Assert.True(s.Needed("rollback", Items("pass")));
+            Assert.True(s.Acknowledge("otg", Items("pass"), false));
+            Assert.True(s.MayWrite("otg", Items("pass")));
+            Assert.True(s.MayWrite("image", Items("pass")));
+            Assert.False(s.Acknowledge(null, Items("pass"), true));
+        }
+
+        [Fact]
+        public void A_warning_that_was_not_accepted_brings_the_list_back()
+        {
+            PreflightSession s = new PreflightSession();
+            List<PreflightItem> unknown = new List<PreflightItem> { new PreflightItem("bootloader", "warn", "unknown"), new PreflightItem("backup", "pass", "automatic") };
+            Assert.True(s.Acknowledge("image", unknown, true));
+            Assert.True(s.MayWrite("image", unknown));
+            // The backup before flashing is turned off since: a new warning, not the one ticked.
+            List<PreflightItem> noBackup = new List<PreflightItem> { new PreflightItem("bootloader", "warn", "unknown"), new PreflightItem("backup", "warn", "none") };
+            Assert.False(s.MayWrite("image", noBackup));
+            Assert.True(s.Needed("image", noBackup));
+            Assert.False(s.MayWrite("image", unknown));
+            Assert.True(s.Acknowledge("image", noBackup, true));
+            Assert.True(s.MayWrite("image", noBackup));
+            // A warning that went away needs nothing more.
+            Assert.True(s.MayWrite("image", new List<PreflightItem> { new PreflightItem("backup", "warn", "none") }));
         }
 
         [Fact]
         public void Warnings_need_the_tick_and_a_failure_never_passes()
         {
             PreflightSession s = new PreflightSession();
-            Assert.False(s.Acknowledge(Items("pass", "warn"), false));
-            Assert.False(s.MayWrite);
-            Assert.True(s.Acknowledge(Items("pass", "warn"), true));
-            Assert.True(s.MayWrite);
-            Assert.False(new PreflightSession().Acknowledge(Items("fail", "pass"), true));
+            Assert.False(s.Acknowledge("image", Items("pass", "warn"), false));
+            Assert.False(s.MayWrite("image", Items("pass", "warn")));
+            Assert.True(s.Acknowledge("image", Items("pass", "warn"), true));
+            Assert.True(s.MayWrite("image", Items("pass", "warn")));
+            Assert.False(new PreflightSession().Acknowledge("image", Items("fail", "pass"), true));
         }
 
         [Fact]
         public void A_failure_always_brings_the_list_back_and_takes_the_pass_away()
         {
             PreflightSession s = new PreflightSession();
-            s.Acknowledge(Items("pass"), false);
-            Assert.True(s.Needed(Items("pass", "fail")));
-            Assert.False(s.MayWrite);
+            s.Acknowledge("image", Items("pass"), false);
+            Assert.True(s.Needed("image", Items("pass", "fail")));
+            Assert.False(s.MayWrite("image", Items("pass")));
             // Still shown once the failure is gone, until it is read and passed again.
-            Assert.True(s.Needed(Items("pass", "pass")));
-            Assert.False(s.Acknowledge(Items("fail"), true));
-            Assert.True(s.Acknowledge(Items("pass"), false));
-            Assert.False(s.Needed(Items("pass")));
+            Assert.True(s.Needed("image", Items("pass", "pass")));
+            Assert.False(s.Acknowledge("image", Items("fail"), true));
+            Assert.True(s.Acknowledge("image", Items("pass"), false));
+            Assert.False(s.Needed("image", Items("pass")));
         }
     }
 

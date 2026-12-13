@@ -48,10 +48,10 @@ namespace FastbootStudio.Mobile.Native
             public List<RestoreItem> Items;
         }
 
-        // The list shown before the first write of a session (Core's Preflight). Kept here, for the
-        // whole app, so the page cannot skip it: a write is refused until the list was shown and
-        // nothing on it failed. "skip" is set only when everything passed and the person asked
-        // not to see it again; otherwise each showing allows one write.
+        // The list shown before the first write of each kind in a session (Core's Preflight). Kept
+        // here, for the whole app, so the page cannot skip it: a write is refused until the list of
+        // its kind passed, and again as soon as that list fails or shows a warning that was not
+        // accepted (the backup before flashing turned off since). Judged anew at every write.
         static readonly PreflightSession preflight = new PreflightSession();
         static int exportsCleared;
 
@@ -339,7 +339,6 @@ namespace FastbootStudio.Mobile.Native
                 // Android keeps the process while this shows; if it cannot be started, the job runs as before (JobService catches it all).
                 JsonObject run = a["run"] as JsonObject;
                 JobService.Begin(activity, Json.Str(run, "kind"), Json.Str(run, "partition"), settings.Lang);
-                activity.AskNotifications(settings);
             }
             string error = null;
             JsonNode result = null;
@@ -444,18 +443,20 @@ namespace FastbootStudio.Mobile.Native
         static string PreflightKind(JsonObject a)
         {
             string kind = Json.Str(a, "kind");
-            if (kind != "image" && kind != "kernel" && kind != "restore" && kind != "otg" && kind != "sideload")
+            if (kind != "image" && kind != "kernel" && kind != "restore" && kind != "rollback" && kind != "otg" && kind != "sideload")
                 throw new BridgeError("bad-kind");
             return kind;
         }
 
-        /// <summary>{needed: false} once the person asked not to see it again after a clean pass; else the list.</summary>
+        /// <summary>{needed: false} while the list of this kind has passed and says nothing new; else the list.</summary>
         JsonNode PreflightList(JsonObject a)
         {
             string kind = PreflightKind(a);
+            // Asked before the first job, not when it starts: the job's notification is what keeps it alive in the background.
+            activity.AskNotifications(settings);
             List<PreflightItem> items = PreflightItems(kind);
-            // Once it has passed in this run of the app it is not shown again; a failure always shows it.
-            if (!preflight.Needed(items))
+            // Once it has passed in this run of the app it is not shown again; a failure or a new warning always shows it.
+            if (!preflight.Needed(kind, items))
                 return new JsonObject { ["needed"] = false };
             return new JsonObject
             {
@@ -471,19 +472,23 @@ namespace FastbootStudio.Mobile.Native
         /// </summary>
         JsonNode PreflightAck(JsonObject a)
         {
-            List<PreflightItem> items = PreflightItems(PreflightKind(a));
+            string kind = PreflightKind(a);
+            List<PreflightItem> items = PreflightItems(kind);
             if (Preflight.Blocked(items))
                 throw new BridgeError("preflight-blocked");
-            if (!preflight.Acknowledge(items, Json.Bool(a, "accept")))
+            if (!preflight.Acknowledge(kind, items, Json.Bool(a, "accept")))
                 throw new BridgeError("not-confirmed");
-            Log.Add("pre-flight: " + string.Join(", ", items.Select(i => i.Code + " " + i.Level)));
+            Log.Add("pre-flight " + kind + ": " + string.Join(", ", items.Select(i => i.Code + " " + i.Level)));
             return null;
         }
 
-        /// <summary>No write before the list has passed in this run of the app (and none after a failure, until it passes again).</summary>
-        static void RequirePreflight()
+        /// <summary>
+        /// No write before the list of its kind has passed in this run of the app, judged again
+        /// now: none after a failure, or with a warning that was not accepted, until it passes again.
+        /// </summary>
+        void RequirePreflight(string kind)
         {
-            if (!preflight.MayWrite)
+            if (!preflight.MayWrite(kind, PreflightItems(kind)))
                 throw new BridgeError("preflight-needed");
         }
 
@@ -651,7 +656,7 @@ namespace FastbootStudio.Mobile.Native
             RequireRoot();
             // Before the check is taken: a low battery leaves it to be used once the phone is charged.
             RequireBattery();
-            RequirePreflight();
+            RequirePreflight("image");
             Pending p = Take(a, "image");
             inUse = p.Path;
             FlashOutcome o = phone.Flasher.Flash(p.Path, p.Partition, p.Check, ConsentFrom(a, settings), phone.Identity,
@@ -687,7 +692,7 @@ namespace FastbootStudio.Mobile.Native
         {
             RequireRoot();
             RequireBattery();
-            RequirePreflight();
+            RequirePreflight("kernel");
             Pending p = Take(a, "kernel");
             inUse = p.Path;
             AnyKernelInstaller installer = new AnyKernelInstaller(SuShell.Instance, phone.Flasher);
@@ -826,7 +831,7 @@ namespace FastbootStudio.Mobile.Native
         {
             RequireRoot();
             RequireBattery();
-            RequirePreflight();
+            RequirePreflight("restore");
             PendingRestore p;
             lock (picked)
             {
@@ -1036,7 +1041,7 @@ namespace FastbootStudio.Mobile.Native
         JsonNode SideloadRun(JsonObject a)
         {
             RequireBattery();
-            RequirePreflight();
+            RequirePreflight("sideload");
             Picked f = PickedFile(a);
             if (!IsZip(f.Path))
                 throw new BridgeError("not-a-zip");
@@ -1192,7 +1197,7 @@ namespace FastbootStudio.Mobile.Native
         {
             // This phone's battery: it is the one sending, and it must not go off half-way.
             RequireBattery();
-            RequirePreflight();
+            RequirePreflight("otg");
             Pending p = Take(a, "otg");
             inUse = p.Path;
             // The check was made against one phone: it is not used for another one opened since.
