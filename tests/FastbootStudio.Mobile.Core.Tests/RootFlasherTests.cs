@@ -411,6 +411,15 @@ namespace FastbootStudio.Mobile.Core.Tests
         }
 
         [Fact]
+        public void The_partitions_an_installer_may_write_are_the_ones_backed_up_and_counted_before()
+        {
+            List<string> names = new List<string> { "boot_a", "boot_b", "init_boot_a", "vendor_kernel_boot_a", "dtbo_a", "dtbo_b", "persist", "recovery" };
+            Assert.Equal(new[] { "boot_a", "init_boot_a", "vendor_kernel_boot_a", "dtbo_a" }, AnyKernelInstaller.Touched(names, "_a"));
+            Assert.Equal(new[] { "boot", "dtbo" }, AnyKernelInstaller.Touched(new[] { "boot", "dtbo", "modem" }, null));
+            Assert.Empty(AnyKernelInstaller.Touched(null, "_a"));
+        }
+
+        [Fact]
         public void A_partition_that_cannot_be_hashed_is_never_called_unchanged()
         {
             using FilePhone phone = new FilePhone(("boot_a", 8192));

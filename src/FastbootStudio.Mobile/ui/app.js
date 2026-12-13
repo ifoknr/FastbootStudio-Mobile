@@ -326,7 +326,7 @@ P.kernel = () => {
     ${k.checking ? spinner(t('يفحص الملف…', 'Checking the zip…')) : k.err ? errBanner(k.err) : c ? checkBanner(c.check, 'kernel') : ''}
     ${c && !c.check.canFlash ? whyButton('kernel') : ''}<button class="btn primary" data-act="flashKernel" ${c && c.check.canFlash ? '' : 'disabled'}><span>${t('فلّش الكيرنل', 'Flash the kernel')}</span></button>
     <button class="btn sm" data-act="kernelClose"><span>${t('رجوع لتفليش الصور', 'Back to flashing images')}</span></button>
-    <div class="note">${t('التطبيق ياخذ نسخة من boot و init_boot و vendor_boot و dtbo قبل التثبيت (إذا مفعّلة في الإعدادات).', 'The app backs up boot, init_boot, vendor_boot and dtbo before installing (when enabled in Settings).')}</div>
+    <div class="note">${t('التطبيق ياخذ نسخة من boot و init_boot و vendor_boot و vendor_kernel_boot و dtbo (اللي في جوالك منها) قبل التثبيت (إذا مفعّلة في الإعدادات).', 'The app backs up boot, init_boot, vendor_boot, vendor_kernel_boot and dtbo (those your phone has) before installing (when enabled in Settings).')}</div>
     <div class="banner info">${svg('info')}<div class="body note">${M.scanNote()}</div></div>
   </main>` + nav();
 };

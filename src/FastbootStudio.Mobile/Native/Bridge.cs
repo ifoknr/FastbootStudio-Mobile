@@ -404,7 +404,8 @@ namespace FastbootStudio.Mobile.Native
             if (kind == "image" && pending?.Kind == "image")
                 targets.Add(pending.Partition);
             else if (kind == "kernel")
-                targets.AddRange(new[] { "boot", "init_boot", "vendor_boot", "dtbo" }.Select(b => phone.Target(b, false)).Where(p => p != null));
+                // The same partitions the installer backs up before it runs, vendor_kernel_boot included.
+                targets.AddRange(AnyKernelInstaller.Touched(phone.Partitions, phone.Props?.Slot));
             else if (kind == "restore" && restore != null)
                 targets.AddRange(restore.Items.Where(i => i.Writable).Select(i => i.Partition));
             return targets;

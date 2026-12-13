@@ -50,6 +50,14 @@ namespace FastbootStudio.Mobile.Core
             return string.IsNullOrEmpty(block) || block == "auto" ? "boot" : FlashTargets.BaseName(block);
         }
 
+        /// <summary>What an AnyKernel3 installer may write, and so what is backed up before it runs.</summary>
+        public static readonly IReadOnlyList<string> Writes = new[] { "boot", "init_boot", "vendor_boot", "vendor_kernel_boot", "dtbo" };
+
+        /// <summary>The partitions of <see cref="Writes"/> the phone has, on the active slot (or without one).</summary>
+        public static List<string> Touched(ICollection<string> byName, string slot) =>
+            Writes.Select(b => byName != null && byName.Contains(b + slot) ? b + slot : byName != null && byName.Contains(b) ? b : null)
+                .Where(n => n != null).ToList();
+
         public KernelOutcome Install(string zipPath, AnyKernelZip zip, Consent consent, PhoneIdentity phone, string slot, bool backupFirst = true, Action<string> progress = null)
         {
             KernelOutcome outcome = new KernelOutcome();
@@ -61,10 +69,7 @@ namespace FastbootStudio.Mobile.Core
             if (!File.Exists(zipPath) || Sha256Sums.HashFile(zipPath) != zip.Sha256)
                 return Fail("file-changed");
 
-            List<string> names = flasher.Partitions();
-            List<string> touched = new[] { "boot", "init_boot", "vendor_boot", "vendor_kernel_boot", "dtbo" }
-                .Select(b => names.Contains(b + slot) ? b + slot : names.Contains(b) ? b : null)
-                .Where(n => n != null).ToList();
+            List<string> touched = Touched(flasher.Partitions(), slot);
             string target = touched.FirstOrDefault(n => FlashTargets.BaseName(n) == TypedNameFor(zip));
             if (target == null)
                 return Fail("no-partition");
