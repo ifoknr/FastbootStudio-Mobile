@@ -2,6 +2,20 @@
 
 <!-- The "## vX.Y.Z" section is the release notes and the Telegram post (.github/scripts/telegram-release.sh): Arabic bullets, then "**English**" and the same bullets in English. Keep it short. -->
 
+## v1.3.0
+- شكل جديد بالنعناعي والجرافيتي، وأيقونة جديدة: Ghosty بالسماعات
+- «اسحب للتأكيد» قبل الأوامر الخطيرة
+- حركة أنعم، وصوت خفيف للأزرار تقدر تطفيه
+- صفحة «حول» جديدة، واسترجاع نسخة كاملة
+- إصلاحات: الفلاش يكمل لو طلعت من التطبيق، و OTG أثبت
+
+**English**
+- A new mint and graphite look, and a new icon: Ghosty with headphones
+- Slide to Confirm before dangerous actions
+- Smoother motion, and a soft button sound you can turn off
+- A new About page, and restoring a whole backup
+- Fixes: a flash keeps going when you leave the app; steadier OTG
+
 ## v1.2.0
 - أيقونة زجاجية جديدة: جوال وصاعقة، رمادي زجاجي بالليلي وأبيض مثلّج بالنهاري
 - شعار التطبيق داخل الواجهة يتبدّل مع الوضع الليلي والنهاري
