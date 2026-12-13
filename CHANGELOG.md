@@ -2,6 +2,22 @@
 
 <!-- The "## vX.Y.Z" section is the release notes and the Telegram post (.github/scripts/telegram-release.sh): Arabic bullets, then "**English**" and the same bullets in English. Keep it short. -->
 
+## v1.4.0
+- ترجيع النسخة بعد فشل التفليش ما ينرفض بسبب البطارية
+- النسخة تنحفظ فعلياً قبل الكتابة
+- لو انقفل التطبيق وسط كتابة، يرجّع النسخة
+- «اسحب للتأكيد» على كل كتابة
+- OTG أوضح، والرقم التسلسلي مخفي بالسجلات
+- إصلاحات: اختيار القسم، قارئ الشاشة
+
+**English**
+- Restoring after a failed flash is no longer refused for battery
+- The backup is on storage before the write
+- If the app stops mid-write, it restores the copy
+- Slide to Confirm on every write
+- Clearer OTG errors; serials masked in logs
+- Fixes: partition choice, screen readers
+
 ## v1.3.0
 - شكل جديد بالنعناعي والجرافيتي، وأيقونة جديدة: Ghosty بالسماعات
 - «اسحب للتأكيد» قبل الأوامر الخطيرة
