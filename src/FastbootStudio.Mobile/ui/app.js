@@ -188,7 +188,7 @@ function checkRows(check, ctx, onlyIssues) {
     return vrow(kind, mark, i.level === 'block' ? `<b class="bad">${text}</b>` : text, small, (extra || '') + dev);
   }).join('');
 }
-function checkBanner(check, ctx) {
+function checkBanner(check, ctx, onlyIssues) {
   const v = check.verdict;
   const kind = { ok: 'ok', notice: 'info', warn: 'warn', block: 'bad' }[v] || 'bad';
   const icon = { ok: 'shield', notice: 'info', warn: 'warn', block: 'warn' }[v] || 'warn';
@@ -198,7 +198,7 @@ function checkBanner(check, ctx) {
     warn: t('انتبه: يحتاج تأكيد منك', 'Careful: this needs your confirmation'),
     block: t('ممنوع: ما ينفلش', 'Refused: this will not be flashed'),
   }[v];
-  return `<div class="banner ${kind}">${svg(icon)}<div class="body"><div class="big">${title}</div>${checkRows(check, ctx)}</div></div>`;
+  return `<div class="banner ${kind}">${svg(icon)}<div class="body"><div class="big">${title}</div>${checkRows(check, ctx, onlyIssues)}</div></div>`;
 }
 
 // A refused file: the reasons, and whether developer mode could ever allow it, on a sheet.
@@ -348,11 +348,11 @@ P.kernel = () => {
     ${fileCard('zip', k.file.name, t(`${LE(mib(k.file.size))} · ملف ZIP`, `${esc(mib(k.file.size))} · a zip`), chip('', t('تغيير', 'Change')), 'pickFile')}
     ${info}
     <div><div class="label">${t('بصمة المطور SHA-256 (اختياري)', 'Developer’s SHA-256 (optional)')}</div><input class="input" data-in="kexp" value="${esc(k.expected)}" placeholder="${t('الصق البصمة اللي نشرها المطور', 'Paste the hash the developer published')}" spellcheck="false" autocomplete="off"></div>
-    ${k.checking ? spinner(t('يفحص الملف…', 'Checking the zip…')) : k.err ? errBanner(k.err) : c ? checkBanner(c.check, 'kernel') : ''}
-    ${c && !c.check.canFlash ? whyButton('kernel') : ''}<button class="btn primary" data-act="flashKernel" ${c && c.check.canFlash ? '' : 'disabled'}><span>${t('فلّش الكيرنل', 'Flash the kernel')}</span></button>
     <button class="btn sm" data-act="kernelClose"><span>${t('رجوع لتفليش الصور', 'Back to flashing images')}</span></button>
     <div class="note">${t('التطبيق ياخذ نسخة من boot و init_boot و vendor_boot و vendor_kernel_boot و dtbo (اللي في جوالك منها) قبل التثبيت (إذا مفعّلة في الإعدادات).', 'The app backs up boot, init_boot, vendor_boot, vendor_kernel_boot and dtbo (those your phone has) before installing (when enabled in Settings).')}</div>
     <div class="banner info">${svg('info')}<div class="body note">${M.scanNote()}</div></div>
+    ${k.checking ? spinner(t('يفحص الملف…', 'Checking the zip…')) : k.err ? errBanner(k.err) : c ? checkBanner(c.check, 'kernel', true) : ''}
+    ${c && !c.check.canFlash ? whyButton('kernel') : ''}<button class="btn primary" data-act="flashKernel" ${c && c.check.canFlash ? '' : 'disabled'}><span>${t('فلّش الكيرنل', 'Flash the kernel')}</span></button>
   </main>` + nav();
 };
 
