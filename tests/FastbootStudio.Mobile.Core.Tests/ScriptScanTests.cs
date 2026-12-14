@@ -75,6 +75,35 @@ namespace FastbootStudio.Mobile.Core.Tests
         static byte[] T(string s) => Encoding.UTF8.GetBytes(s);
 
         [Fact]
+        public void Creating_a_modules_image_is_refused_until_developer_mode()
+        {
+            using (Samples s = new Samples())
+            {
+                string lines = "/system/bin/make_ext4fs -b 1024 -l 256M /data/adb/ksu/modules_update.img 2>/dev/null \\\n"
+                    + " || /system/bin/mke2fs -b 1024 -t ext4 /data/adb/ksu/modules_update.img 256M;\n";
+                AnyKernelZip ak = AnyKernelZip.Inspect(s.AnyKernel(Samples.CorotScript + "\n" + lines), Samples.Phone);
+                CheckItem[] hits = ak.Result.Items.Where(i => i.Code == CheckCode.DangerousScript).ToArray();
+                Assert.Equal(2, hits.Length);
+                Assert.All(hits, i => Assert.True(i.DeveloperOverride));
+                Assert.False(ak.Result.CanFlashFor(false));
+                Assert.True(ak.Result.CanFlashFor(true));
+                Assert.Equal(CheckLevel.Warn, ak.Result.VerdictFor(true));
+            }
+        }
+
+        [Fact]
+        public void Formatting_a_partition_stays_refused_in_developer_mode()
+        {
+            using (Samples s = new Samples())
+            {
+                AnyKernelZip ak = AnyKernelZip.Inspect(s.AnyKernel(Samples.CorotScript + "\nmkfs.ext4 /dev/block/by-name/userdata\n"), Samples.Phone);
+                CheckItem item = Assert.Single(ak.Result.Items, i => i.Code == CheckCode.DangerousScript);
+                Assert.False(item.DeveloperOverride);
+                Assert.False(ak.Result.CanFlashFor(true));
+            }
+        }
+
+        [Fact]
         public void A_zip_whose_scripts_wipe_storage_is_refused_even_in_developer_mode()
         {
             using (Samples s = new Samples())

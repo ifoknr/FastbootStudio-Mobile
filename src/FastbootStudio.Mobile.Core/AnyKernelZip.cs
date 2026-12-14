@@ -117,7 +117,8 @@ namespace FastbootStudio.Mobile.Core
         /// <summary>
         /// The installer runs as root, so its scripts are read before anything runs: a binary
         /// installer cannot be read and is refused, and so is a script that does what no kernel
-        /// installer does (<see cref="ScriptScan"/>). Never overridable.
+        /// installer does (<see cref="ScriptScan"/>). Formatting a file (not a block device) is
+        /// the one hit developer mode may allow; a real wipe stays refused.
         /// </summary>
         static bool ScanScripts(ZipArchive archive, CheckResult result)
         {
@@ -157,8 +158,12 @@ namespace FastbootStudio.Mobile.Core
                 texts.Add(text);
                 foreach (ScriptScan.Hit hit in ScriptScan.Scan(text).Take(3))
                 {
-                    result.Add(CheckLevel.Block, CheckCode.DangerousScript, hit.Reason, entry.FullName, hit.Line);
-                    clean = false;
+                    if (hit.Soft)
+                        result.AddOverridable(CheckCode.DangerousScript, hit.Reason, entry.FullName, hit.Line);
+                    else
+                        result.Add(CheckLevel.Block, CheckCode.DangerousScript, hit.Reason, entry.FullName, hit.Line);
+                    if (!hit.Soft)
+                        clean = false;
                 }
             }
             // A script that runs a file which could not be read as text hides what it does.

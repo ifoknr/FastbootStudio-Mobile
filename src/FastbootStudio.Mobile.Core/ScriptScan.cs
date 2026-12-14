@@ -45,12 +45,26 @@ namespace FastbootStudio.Mobile.Core
 
         public sealed class Hit
         {
-            public Hit(string reason, string line) { Reason = reason; Line = line; }
+            public Hit(string reason, string line)
+            {
+                Reason = reason;
+                Line = line;
+                // make_ext4fs/mke2fs of a file (KernelSU's modules image) is not a partition wipe.
+                Soft = reason == "wipe" && FormatsFile(line);
+            }
 
             /// <summary>"write", "wipe", "delete" or "network".</summary>
             public string Reason { get; }
             public string Line { get; }
+
+            /// <summary>A format of a file, not of a block device: developer mode may allow it.</summary>
+            public bool Soft { get; }
         }
+
+        static readonly Regex FormatFile = new Regex(@"(^|[\s;&|(`/])(mkfs(\.\w+)?|mke2fs|make_ext4fs|make_f2fs)\b");
+        static readonly Regex BlockPath = new Regex(@"/dev/(block|sd|mmc|nvme|mapper)\b", RegexOptions.IgnoreCase);
+
+        static bool FormatsFile(string line) => FormatFile.IsMatch(line) && !BlockPath.IsMatch(line);
 
         public static List<Hit> Scan(string script)
         {

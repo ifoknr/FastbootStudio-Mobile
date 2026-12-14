@@ -646,8 +646,8 @@ P.settings = () => {
       ${st.upd.result && st.upd.result.newer ? `<button class="btn sm noticeb" data-act="link" data-v="${esc(st.upd.result.page)}"><span>${t(`نزّل ${LE('v' + st.upd.result.latest)}`, `Get ${esc('v' + st.upd.result.latest)}`)}</span></button>` : ''}
       <div class="note" style="margin-top:6px">${t('التطبيق ما ينزّل ولا يركّب شي بنفسه: يفتح لك صفحة الإصدار وأنت تركّب.', 'The app never downloads or installs anything itself: it opens the release page and you install.')}</div></div>
     <div class="card devcard"><h2>${t('وضع المطور', 'Developer mode')} ${sw(s.dev, 'toggle', 'dev', `aria-label="${t('وضع المطور', 'Developer mode')}"`, false, true)}</h2>
-      <div class="note" style="color:var(--text)">${t('يسمح بملفات مكتوبة لجهاز ثاني أو أندرويد ثاني أو كيرنل ثاني، بعد ما تكتب اسم القسم.', 'Allows files made for another device, Android version or kernel, once you type the partition name.')}</div>
-      <div class="note" style="margin-top:6px;color:var(--danger)">${t('الملفات الخبيثة أو التالفة أو نسخ جوال ثاني تبقى ممنوعة دايماً.', 'Harmful or damaged files, and other phones’ backups, are always refused.')}</div></div>
+      <div class="note" style="color:var(--text)">${t('يسمح بملفات مكتوبة لجهاز ثاني أو أندرويد ثاني أو كيرنل ثاني، وبسكربت ينشئ صورة ملفات مو يمسح قسم. التنبيه يبقى، وبعدها تكتب اسم القسم.', 'Allows files made for another device, Android version or kernel, and a script that creates an image file rather than wiping a partition. The warning stays, then you type the partition name.')}</div>
+      <div class="note" style="margin-top:6px;color:var(--danger)">${t('مسح الأقسام والملفات الخبيثة أو التالفة أو نسخ جوال ثاني تبقى ممنوعة دايماً.', 'Wiping a partition, harmful or damaged files, and other phones’ backups stay refused.')}</div></div>
   </main>` + nav();
 };
 
@@ -691,14 +691,16 @@ S.confirm = sh => {
     const hard = c.items.some(i => i.level === 'block' && !i.override);
     return sheet('danger', `<div class="banner bad">${svg('warn')}<div class="body"><div class="big">${t('ممنوع: الملف ما يناسب', 'Refused: this file does not fit')}</div><div class="note">${t('تفليشه ممكن يخلي الجوال ما يقلع.', 'Flashing it may leave the phone unable to start.')}</div></div></div>
       <div class="card" style="padding:10px 14px">${checkRows(c, ctx, true)}</div>
-      <div class="note" style="color:var(--text)">${hard ? t('هذا الرفض ما يتغيّر حتى في وضع المطور، لأن الملف تالف أو خطير أو لجوال ثاني أو لقسم ثاني.', 'This cannot be overridden, not even in developer mode: the file is damaged, harmful, another phone’s or another partition’s.')
+      <div class="note" style="color:var(--text)">${hard ? t('هذا الرفض ما يتغيّر حتى في وضع المطور، لأن الملف تالف أو يمسح قسم أو لجوال ثاني أو لقسم ثاني.', 'This cannot be overridden, not even in developer mode: the file is damaged, wipes a partition, is another phone’s or another partition’s.')
+        : over && c.items.some(i => i.code === 'DangerousScript' && i.override) ? t('السكربت ينشئ صورة ملفات، مو يمسح قسم. شغّل وضع المطور من الإعدادات: التنبيه يبقى وتقدر تفلّش على مسؤوليتك.', 'The script creates an image file, it does not wipe a partition. Turn on developer mode in Settings: the warning stays and you can flash at your own risk.')
         : over ? t('الملف مكتوب لجهاز أو أندرويد أو كيرنل ثاني. وضع المطور في الإعدادات يسمح فيه على مسؤوليتك.', 'The file is made for another device, Android version or kernel. Developer mode in Settings allows it at your own risk.') : ''}</div>
       <button class="btn primary" data-act="sheetClose"><span>${t('رجوع واختيار ملف ثاني', 'Back, pick another file')}</span></button>`);
   }
   if (c.verdict === 'warn') {
     const dev = c.items.some(i => i.override && i.level === 'warn');
-    return sheet('warn', `<div class="banner warn">${svg('warn')}<div class="body"><div class="big">${dev ? t('وضع المطور: الملف مكتوب لجهاز ثاني', 'Developer mode: made for another device') : t('انتبه: ما نقدر نتأكد من الملف', 'Careful: this file cannot be confirmed')}</div>
-      <div class="note">${dev ? t('عادةً هذا ممنوع. تقدر تكمل على مسؤوليتك، والنسخة الاحتياطية ترجّع القسم.', 'Normally refused. You may go ahead at your own risk; the backup puts the partition back.') : t('ما فيه بصمة تثبت إنه الملف الصحيح لجوالك، فلازم تأكيدك.', 'Nothing proves it is the right file for your phone, so it needs your confirmation.')}</div></div></div>
+    const script = c.items.some(i => i.code === 'DangerousScript' && i.override && i.level === 'warn');
+    return sheet('warn', `<div class="banner warn">${svg('warn')}<div class="body"><div class="big">${script ? t('وضع المطور: التنبيه باقي', 'Developer mode: the warning stays') : dev ? t('وضع المطور: الملف مكتوب لجهاز ثاني', 'Developer mode: made for another device') : t('انتبه: ما نقدر نتأكد من الملف', 'Careful: this file cannot be confirmed')}</div>
+      <div class="note">${script ? t('السكربت ينشئ صورة ملفات. التنبيه يبقى، وتكمل على مسؤوليتك بعد ما تكتب اسم القسم.', 'The script creates an image file. The warning stays, and you go on at your own risk after typing the partition name.') : dev ? t('عادةً هذا ممنوع. تقدر تكمل على مسؤوليتك، والنسخة الاحتياطية ترجّع القسم.', 'Normally refused. You may go ahead at your own risk; the backup puts the partition back.') : t('ما فيه بصمة تثبت إنه الملف الصحيح لجوالك، فلازم تأكيدك.', 'Nothing proves it is the right file for your phone, so it needs your confirmation.')}</div></div></div>
       <div class="card" style="padding:10px 14px">${checkRows(c, ctx)}</div>
       ${target}
       <div class="note">${t(`للمتابعة اكتب اسم القسم ${LE(typed)}:`, `To go ahead, type the partition name ${esc(typed)}:`)}</div>
@@ -813,8 +815,8 @@ S.deleteBackup = sh => sheet('danger', `<h3>${t('حذف النسخة؟', 'Delete
   <button class="btn" data-act="sheetClose"><span>${t('خلّها', 'Keep it')}</span></button>`);
 
 S.dev = () => sheet('warn', `<div class="banner warn">${svg('warn')}<div class="body"><div class="big">${t('تشغيل وضع المطور؟', 'Turn on developer mode?')}</div>
-  <div class="note">${t('يسمح بملفات مكتوبة لجهاز ثاني أو أندرويد ثاني بعد ما تكتب اسم القسم. ممكن الجوال ما يقلع، والنسخة الاحتياطية ترجّعه.', 'Files made for another device or Android version are allowed once you type the partition name. The phone may not start; the backup puts it back.')}</div></div></div>
-  <div class="note" style="color:var(--danger)">${t('الملفات الخبيثة أو التالفة أو نسخ جوال ثاني تبقى ممنوعة.', 'Harmful or damaged files, and other phones’ backups, stay refused.')}</div>
+  <div class="note">${t('يسمح بملفات مكتوبة لجهاز ثاني أو أندرويد ثاني، وبسكربت ينشئ صورة ملفات، بعد ما تكتب اسم القسم. التنبيه يبقى. ممكن الجوال ما يقلع، والنسخة الاحتياطية ترجّعه.', 'Files made for another device or Android version, and a script that creates an image file, are allowed once you type the partition name. The warning stays. The phone may not start; the backup puts it back.')}</div></div></div>
+  <div class="note" style="color:var(--danger)">${t('مسح الأقسام والملفات الخبيثة أو التالفة أو نسخ جوال ثاني تبقى ممنوعة.', 'Wiping a partition, harmful or damaged files, and other phones’ backups stay refused.')}</div>
   <div class="row2"><button class="btn" data-act="sheetClose"><span>${t('إلغاء', 'Cancel')}</span></button><button class="btn warnb" data-act="devOn"><span>${t('شغّل', 'Turn on')}</span></button></div>`);
 
 S.message = sh => sheet(sh.color || 'line', `<div class="banner ${sh.kind || 'bad'}">${svg('warn')}<div class="body"><div class="big" style="font-size:14px">${sh.html}</div></div></div><button class="btn" data-act="sheetClose"><span>${t('تمام', 'OK')}</span></button>`);
