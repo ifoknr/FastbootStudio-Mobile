@@ -2,6 +2,20 @@
 
 <!-- The "## vX.Y.Z" section is the release notes and the Telegram post (.github/scripts/telegram-release.sh): Arabic bullets, then "**English**" and the same bullets in English. Keep it short. -->
 
+## v1.5.0
+- وضع المطوّر يفلّش كيرنل يسوي ملف صورة، والتنبيه يبقى. مسح القسم نفسه ممنوع
+- زر التفليش ما يختفي تحت الشريط
+- قرار الفحص فوق زر التفليش
+- النص الخافت أوضح بالوضع الليلي
+- السلوت المختار نعناعي، والأقسام سطرين والمقفول واضح
+
+**English**
+- Developer mode can flash a kernel that only creates an image file; the warning stays. Wiping a real partition stays blocked
+- The flash button stays above the tab bar
+- The check verdict sits above the flash button
+- Faint text is easier to read in the dark theme
+- The selected slot is mint, partitions sit on two rows, and a locked one looks locked
+
 ## v1.4.0
 - ترجيع النسخة بعد فشل التفليش ما ينرفض بسبب البطارية
 - النسخة تنحفظ فعلياً قبل الكتابة

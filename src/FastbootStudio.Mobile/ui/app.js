@@ -76,7 +76,7 @@ function guessBase(name, targets, namedOnly) {
 }
 const st = {
   ready: false, s: { theme: 'auto', lang: 'ar', dev: false, backupFirst: true, readBack: true, minBattery: 50 },
-  systemDark: true, version: '1.4.0', backupRoot: '/sdcard/FastbootStudio/Backups',
+  systemDark: true, version: '1.5.0', backupRoot: '/sdcard/FastbootStudio/Backups',
   tab: 'device', page: null,
   phone: null, phoneErr: null, refreshing: false,
   backups: null, bk: {}, bkOpen: null,
